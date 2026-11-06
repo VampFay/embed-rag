@@ -1,0 +1,396 @@
+/* ==============================================================================
+   EmbedRAG Floating Chat Widget - Scoped CSS
+   ============================================================================== */
+
+:root {
+  --embedrag-primary: #2563eb;
+  --embedrag-primary-hover: #1d4ed8;
+  --embedrag-bg: #ffffff;
+  --embedrag-header-bg: #0f172a;
+  --embedrag-text-main: #0f172a;
+  --embedrag-text-muted: #64748b;
+  --embedrag-bubble-user: #2563eb;
+  --embedrag-bubble-bot: #f1f5f9;
+  --embedrag-border: #e2e8f0;
+  --embedrag-radius: 18px;
+  --embedrag-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.1), 0 10px 10px -5px rgba(0, 0, 0, 0.04);
+}
+
+/* Launcher Floating Button */
+.embedrag-launcher {
+  position: fixed;
+  bottom: 24px;
+  right: 24px;
+  width: 60px;
+  height: 60px;
+  border-radius: 50%;
+  background: linear-gradient(135deg, #2563eb 0%, #1e40af 100%);
+  color: #ffffff;
+  border: none;
+  box-shadow: 0 10px 25px rgba(37, 99, 235, 0.35);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 999998;
+  transition: transform 0.25s cubic-bezier(0.175, 0.885, 0.32, 1.275), box-shadow 0.2s ease;
+}
+
+.embedrag-launcher:hover {
+  transform: scale(1.08);
+  box-shadow: 0 14px 28px rgba(37, 99, 235, 0.45);
+}
+
+.embedrag-launcher:active {
+  transform: scale(0.96);
+}
+
+.embedrag-launcher svg {
+  width: 28px;
+  height: 28px;
+  transition: transform 0.2s ease;
+}
+
+/* Chat Container Card */
+.embedrag-container {
+  position: fixed;
+  bottom: 96px;
+  right: 24px;
+  width: 390px;
+  max-width: calc(100vw - 32px);
+  height: 600px;
+  max-height: calc(100vh - 120px);
+  background: var(--embedrag-bg);
+  border-radius: var(--embedrag-radius);
+  box-shadow: var(--embedrag-shadow);
+  border: 1px solid var(--embedrag-border);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  z-index: 999999;
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(20px) scale(0.96);
+  transition: opacity 0.25s cubic-bezier(0.16, 1, 0.3, 1), transform 0.25s cubic-bezier(0.16, 1, 0.3, 1);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+}
+
+.embedrag-container.embedrag-open {
+  opacity: 1;
+  pointer-events: auto;
+  transform: translateY(0) scale(1);
+}
+
+/* Header */
+.embedrag-header {
+  background: var(--embedrag-header-bg);
+  color: #ffffff;
+  padding: 16px 20px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.embedrag-header-info {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.embedrag-avatar {
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  background: #2563eb;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 18px;
+  font-weight: 700;
+  color: #ffffff;
+  position: relative;
+}
+
+.embedrag-status-dot {
+  position: absolute;
+  bottom: 0;
+  right: 0;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: #10b981;
+  border: 2px solid #0f172a;
+}
+
+.embedrag-header-text h3 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.embedrag-header-text p {
+  margin: 2px 0 0;
+  font-size: 11px;
+  color: #94a3b8;
+}
+
+.embedrag-header-actions {
+  display: flex;
+  gap: 6px;
+}
+
+.embedrag-icon-btn {
+  background: transparent;
+  border: none;
+  color: #94a3b8;
+  cursor: pointer;
+  padding: 6px;
+  border-radius: 6px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: background 0.15s, color 0.15s;
+}
+
+.embedrag-icon-btn:hover {
+  background: rgba(255, 255, 255, 0.1);
+  color: #ffffff;
+}
+
+/* Chat Message Area */
+.embedrag-messages {
+  flex: 1;
+  overflow-y: auto;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  background: #fafaf9;
+}
+
+/* Starter Prompts Container */
+.embedrag-starters {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 6px;
+  padding: 10px;
+  background: #ffffff;
+  border-radius: 12px;
+  border: 1px solid #e2e8f0;
+}
+
+.embedrag-starters-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: #64748b;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.embedrag-chip {
+  background: #f1f5f9;
+  border: 1px solid #cbd5e1;
+  color: #1e293b;
+  font-size: 12px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  cursor: pointer;
+  text-align: left;
+  transition: all 0.15s ease;
+  line-height: 1.3;
+}
+
+.embedrag-chip:hover {
+  background: #e2e8f0;
+  border-color: #94a3b8;
+  color: #0f172a;
+  transform: translateX(2px);
+}
+
+/* Message Bubbles */
+.embedrag-msg-row {
+  display: flex;
+  flex-direction: column;
+  max-width: 86%;
+}
+
+.embedrag-msg-row.user {
+  align-self: flex-end;
+}
+
+.embedrag-msg-row.assistant {
+  align-self: flex-start;
+}
+
+.embedrag-bubble {
+  padding: 12px 15px;
+  border-radius: 14px;
+  font-size: 13.5px;
+  line-height: 1.5;
+  word-break: break-word;
+}
+
+.embedrag-msg-row.user .embedrag-bubble {
+  background: var(--embedrag-bubble-user);
+  color: #ffffff;
+  border-bottom-right-radius: 3px;
+}
+
+.embedrag-msg-row.assistant .embedrag-bubble {
+  background: #ffffff;
+  color: #1e293b;
+  border: 1px solid #e2e8f0;
+  border-bottom-left-radius: 3px;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.05);
+}
+
+/* Typing cursor animation during streaming */
+.embedrag-typing-cursor::after {
+  content: "▋";
+  color: #2563eb;
+  animation: embedrag-blink 0.8s infinite;
+  margin-left: 2px;
+}
+
+@keyframes embedrag-blink {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0; }
+}
+
+/* Sources Pills */
+.embedrag-sources {
+  margin-top: 8px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+
+.embedrag-sources-label {
+  font-size: 10.5px;
+  font-weight: 600;
+  color: #64748b;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+
+.embedrag-source-pill {
+  font-size: 11px;
+  background: #eff6ff;
+  color: #1d4ed8;
+  border: 1px solid #bfdbfe;
+  padding: 3px 8px;
+  border-radius: 20px;
+  text-decoration: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  transition: all 0.15s ease;
+  font-weight: 500;
+}
+
+.embedrag-source-pill:hover {
+  background: #dbeafe;
+  border-color: #93c5fd;
+  text-decoration: underline;
+}
+
+/* Telemetry Micro-Badge */
+.embedrag-msg-telemetry {
+  font-size: 10px;
+  color: #94a3b8;
+  margin-top: 4px;
+  display: flex;
+  gap: 8px;
+}
+
+/* Input Area */
+.embedrag-footer {
+  padding: 12px 14px;
+  background: #ffffff;
+  border-top: 1px solid #e2e8f0;
+}
+
+.embedrag-input-wrapper {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: #f8fafc;
+  border: 1px solid #cbd5e1;
+  border-radius: 12px;
+  padding: 4px 6px 4px 12px;
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+
+.embedrag-input-wrapper:focus-within {
+  border-color: #2563eb;
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.12);
+  background: #ffffff;
+}
+
+.embedrag-input {
+  flex: 1;
+  border: none;
+  background: transparent;
+  font-size: 13.5px;
+  outline: none;
+  color: #0f172a;
+  padding: 8px 0;
+}
+
+.embedrag-input::placeholder {
+  color: #94a3b8;
+}
+
+.embedrag-send-btn {
+  background: #2563eb;
+  color: #ffffff;
+  border: none;
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background 0.15s;
+}
+
+.embedrag-send-btn:hover:not(:disabled) {
+  background: #1d4ed8;
+}
+
+.embedrag-send-btn:disabled {
+  background: #cbd5e1;
+  cursor: not-allowed;
+}
+
+.embedrag-branding {
+  text-align: center;
+  font-size: 10px;
+  color: #94a3b8;
+  margin-top: 6px;
+}
+
+/* Responsive Rules for Mobile (<640px) */
+@media (max-width: 639px) {
+  .embedrag-container {
+    bottom: 0;
+    right: 0;
+    left: 0;
+    top: 0;
+    width: 100vw;
+    height: 100vh;
+    max-width: 100vw;
+    max-height: 100vh;
+    border-radius: 0;
+    border: none;
+  }
+  .embedrag-launcher {
+    bottom: 16px;
+    right: 16px;
+  }
+}

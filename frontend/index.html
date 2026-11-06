@@ -1,0 +1,641 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AcmeCloud AI — Automated Workflow Infrastructure & Live RAG Assistant</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+  
+  <!-- EmbedRAG Drop-In Stylesheet -->
+  <link rel="stylesheet" href="/static/widget.css" />
+
+  <style>
+    :root {
+      --primary: #2563eb;
+      --primary-dark: #1d4ed8;
+      --dark-bg: #090d16;
+      --card-bg: #111827;
+      --border-color: #1f2937;
+      --text-muted: #9ca3af;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      font-family: 'Plus Jakarta Sans', sans-serif;
+      background-color: var(--dark-bg);
+      color: #f3f4f6;
+      line-height: 1.6;
+      overflow-x: hidden;
+    }
+
+    /* Top Navigation */
+    .nav {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 20px 48px;
+      border-bottom: 1px solid var(--border-color);
+      background: rgba(9, 13, 22, 0.85);
+      backdrop-filter: blur(12px);
+      position: sticky;
+      top: 0;
+      z-index: 100;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      font-weight: 800;
+      font-size: 20px;
+      letter-spacing: -0.02em;
+      color: #ffffff;
+      text-decoration: none;
+    }
+
+    .brand-logo {
+      width: 34px;
+      height: 34px;
+      background: linear-gradient(135deg, #2563eb 0%, #7c3aed 100%);
+      border-radius: 8px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-weight: 800;
+      font-size: 18px;
+      color: #fff;
+    }
+
+    .nav-links {
+      display: flex;
+      align-items: center;
+      gap: 28px;
+    }
+
+    .nav-link {
+      color: var(--text-muted);
+      text-decoration: none;
+      font-size: 14.5px;
+      font-weight: 500;
+      transition: color 0.15s;
+    }
+
+    .nav-link:hover {
+      color: #ffffff;
+    }
+
+    .btn-api-docs {
+      background: #1f2937;
+      color: #e5e7eb;
+      padding: 8px 16px;
+      border-radius: 8px;
+      font-size: 13.5px;
+      font-weight: 600;
+      text-decoration: none;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      border: 1px solid #374151;
+      transition: all 0.2s;
+    }
+
+    .btn-api-docs:hover {
+      background: #374151;
+      border-color: #4b5563;
+      color: #ffffff;
+    }
+
+    /* Hero Section */
+    .hero {
+      max-width: 1200px;
+      margin: 64px auto 40px;
+      padding: 0 24px;
+      text-align: center;
+    }
+
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 14px;
+      border-radius: 20px;
+      font-size: 12.5px;
+      font-weight: 600;
+      background: rgba(37, 99, 235, 0.12);
+      color: #60a5fa;
+      border: 1px solid rgba(37, 99, 235, 0.3);
+      margin-bottom: 24px;
+    }
+
+    .badge-pulse {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: #3b82f6;
+      box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.35);
+      animation: pulse 2s infinite;
+    }
+
+    @keyframes pulse {
+      0%, 100% { transform: scale(1); opacity: 1; }
+      50% { transform: scale(1.3); opacity: 0.6; }
+    }
+
+    .hero h1 {
+      font-size: 52px;
+      line-height: 1.15;
+      font-weight: 800;
+      letter-spacing: -0.03em;
+      margin-bottom: 20px;
+      background: linear-gradient(180deg, #ffffff 0%, #cbd5e1 100%);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+    }
+
+    .hero p {
+      font-size: 18px;
+      color: var(--text-muted);
+      max-width: 680px;
+      margin: 0 auto 36px;
+    }
+
+    .hero-actions {
+      display: flex;
+      justify-content: center;
+      gap: 16px;
+      margin-bottom: 48px;
+    }
+
+    .btn-primary {
+      background: #2563eb;
+      color: #ffffff;
+      padding: 12px 26px;
+      border-radius: 10px;
+      font-weight: 600;
+      font-size: 15px;
+      border: none;
+      cursor: pointer;
+      box-shadow: 0 10px 20px -5px rgba(37, 99, 235, 0.4);
+      transition: all 0.2s;
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .btn-primary:hover {
+      background: #1d4ed8;
+      transform: translateY(-1px);
+    }
+
+    .btn-secondary {
+      background: transparent;
+      color: #e5e7eb;
+      border: 1px solid #374151;
+      padding: 12px 24px;
+      border-radius: 10px;
+      font-weight: 600;
+      font-size: 15px;
+      cursor: pointer;
+      transition: all 0.2s;
+      text-decoration: none;
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .btn-secondary:hover {
+      background: #1f2937;
+    }
+
+    /* Live Telemetry Card (The "Client-Winning Proof" Panel) */
+    .telemetry-section {
+      max-width: 1060px;
+      margin: 0 auto 72px;
+      padding: 0 24px;
+    }
+
+    .telemetry-card {
+      background: linear-gradient(180deg, #131c2e 0%, #0c1220 100%);
+      border: 1px solid #1e293b;
+      border-radius: 16px;
+      padding: 24px 28px;
+      box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.5);
+    }
+
+    .telemetry-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      border-bottom: 1px solid #1e293b;
+      padding-bottom: 16px;
+      margin-bottom: 20px;
+    }
+
+    .telemetry-title {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-size: 15px;
+      font-weight: 700;
+      color: #f8fafc;
+    }
+
+    .telemetry-status-tag {
+      font-size: 11.5px;
+      background: rgba(16, 185, 129, 0.15);
+      color: #34d399;
+      border: 1px solid rgba(16, 185, 129, 0.3);
+      padding: 3px 10px;
+      border-radius: 12px;
+      font-weight: 600;
+    }
+
+    .telemetry-grid {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 16px;
+    }
+
+    .telemetry-item {
+      background: rgba(15, 23, 42, 0.7);
+      border: 1px solid #1e293b;
+      border-radius: 10px;
+      padding: 14px 16px;
+    }
+
+    .telemetry-label {
+      font-size: 11.5px;
+      color: #94a3b8;
+      font-weight: 500;
+      margin-bottom: 6px;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+
+    .telemetry-val {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 18px;
+      font-weight: 700;
+      color: #60a5fa;
+      word-break: break-all;
+    }
+
+    .telemetry-sub {
+      font-size: 11px;
+      color: #64748b;
+      margin-top: 4px;
+    }
+
+    /* Pricing Section */
+    .section-title {
+      text-align: center;
+      font-size: 32px;
+      font-weight: 800;
+      letter-spacing: -0.02em;
+      margin-bottom: 12px;
+    }
+
+    .section-desc {
+      text-align: center;
+      color: var(--text-muted);
+      font-size: 16px;
+      margin-bottom: 48px;
+    }
+
+    .pricing-grid {
+      max-width: 1100px;
+      margin: 0 auto 80px;
+      padding: 0 24px;
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 24px;
+    }
+
+    .pricing-card {
+      background: var(--card-bg);
+      border: 1px solid var(--border-color);
+      border-radius: 16px;
+      padding: 32px 28px;
+      display: flex;
+      flex-direction: column;
+      position: relative;
+    }
+
+    .pricing-card.featured {
+      border-color: #2563eb;
+      background: linear-gradient(180deg, #13223f 0%, #111827 100%);
+      box-shadow: 0 0 40px -10px rgba(37, 99, 235, 0.3);
+    }
+
+    .pricing-badge {
+      position: absolute;
+      top: -12px;
+      left: 50%;
+      transform: translateX(-50%);
+      background: #2563eb;
+      color: #ffffff;
+      font-size: 11px;
+      font-weight: 700;
+      padding: 3px 12px;
+      border-radius: 20px;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+    }
+
+    .pricing-name {
+      font-size: 18px;
+      font-weight: 700;
+      margin-bottom: 8px;
+    }
+
+    .pricing-price {
+      font-size: 40px;
+      font-weight: 800;
+      letter-spacing: -0.03em;
+      margin-bottom: 16px;
+    }
+
+    .pricing-price span {
+      font-size: 15px;
+      font-weight: 500;
+      color: var(--text-muted);
+    }
+
+    .pricing-features {
+      list-style: none;
+      margin-top: 16px;
+      margin-bottom: 32px;
+      flex: 1;
+    }
+
+    .pricing-features li {
+      font-size: 13.5px;
+      color: #cbd5e1;
+      margin-bottom: 12px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .pricing-features li svg {
+      width: 16px;
+      height: 16px;
+      color: #3b82f6;
+      flex-shrink: 0;
+    }
+
+    /* FAQ Section */
+    .faq-section {
+      max-width: 860px;
+      margin: 0 auto 96px;
+      padding: 0 24px;
+    }
+
+    .faq-item {
+      background: #111827;
+      border: 1px solid #1f2937;
+      border-radius: 12px;
+      padding: 20px 24px;
+      margin-bottom: 14px;
+    }
+
+    .faq-q {
+      font-size: 16px;
+      font-weight: 700;
+      color: #ffffff;
+      margin-bottom: 8px;
+    }
+
+    .faq-a {
+      font-size: 14px;
+      color: #94a3b8;
+      line-height: 1.5;
+    }
+
+    /* Footer */
+    footer {
+      border-top: 1px solid #1f2937;
+      padding: 32px 48px;
+      text-align: center;
+      font-size: 13px;
+      color: #64748b;
+    }
+
+    @media (max-width: 900px) {
+      .telemetry-grid {
+        grid-template-columns: repeat(2, 1fr);
+      }
+      .pricing-grid {
+        grid-template-columns: 1fr;
+      }
+      .hero h1 {
+        font-size: 38px;
+      }
+    }
+  </style>
+</head>
+<body>
+
+  <!-- Navigation -->
+  <nav class="nav">
+    <a href="#" class="brand">
+      <div class="brand-logo">⚡</div>
+      <span>AcmeCloud AI</span>
+    </a>
+    <div class="nav-links">
+      <a href="#features" class="nav-link">Features</a>
+      <a href="#pricing" class="nav-link">Pricing</a>
+      <a href="#faq" class="nav-link">Knowledge Base</a>
+      <a href="/docs" target="_blank" class="btn-api-docs">
+        <span>Swagger UI</span>
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
+      </a>
+    </div>
+  </nav>
+
+  <!-- Hero Section -->
+  <header class="hero">
+    <div class="badge">
+      <span class="badge-pulse"></span>
+      <span>EmbedRAG Production Architecture Online</span>
+    </div>
+    <h1>Intelligent Website Support With<br/>Supabase pgvector & Real-Time SSE</h1>
+    <p>
+      Instant conversational answers grounded strictly in your documentation. 
+      Streaming tokens at 60+ tokens/second, automatic source attribution, and complete token-cost telemetry.
+    </p>
+    <div class="hero-actions">
+      <button class="btn-primary" id="btn-trigger-widget">
+        <span>Try Website Assistant</span>
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path></svg>
+      </button>
+      <a href="/docs" target="_blank" class="btn-secondary">
+        <span>Inspect FastAPI Endpoints</span>
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="5 3 19 12 5 21 5 3"/></svg>
+      </a>
+    </div>
+  </header>
+
+  <!-- Live Developer Telemetry Panel -->
+  <section class="telemetry-section">
+    <div class="telemetry-card">
+      <div class="telemetry-header">
+        <div class="telemetry-title">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#3b82f6" stroke-width="2"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
+          <span>Live Backend Telemetry & Telemetry Monitor</span>
+        </div>
+        <div class="telemetry-status-tag" id="telemetry-status">
+          ● Stream Ready
+        </div>
+      </div>
+      <div class="telemetry-grid">
+        <div class="telemetry-item">
+          <div class="telemetry-label">Active Session ID</div>
+          <div class="telemetry-val" id="telem-session" style="font-size:13px;">No active session</div>
+          <div class="telemetry-sub">Persisted in Supabase chat_sessions</div>
+        </div>
+        <div class="telemetry-item">
+          <div class="telemetry-label">Last Turn Latency</div>
+          <div class="telemetry-val" id="telem-latency">0 ms</div>
+          <div class="telemetry-sub">Total time to stream completion</div>
+        </div>
+        <div class="telemetry-item">
+          <div class="telemetry-label">Tokens Consumed</div>
+          <div class="telemetry-val" id="telem-tokens">0</div>
+          <div class="telemetry-sub">Prompt + completion tokens</div>
+        </div>
+        <div class="telemetry-item">
+          <div class="telemetry-label">Vector Database</div>
+          <div class="telemetry-val" style="color:#34d399;font-size:15px;">pgvector (HNSW)</div>
+          <div class="telemetry-sub">match_documents RPC cosine index</div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Pricing Tiers (Matching Seeded Knowledge) -->
+  <section id="pricing">
+    <h2 class="section-title">Transparent, Predictable Pricing</h2>
+    <p class="section-desc">Test our chatbot by asking questions about these exact plans in the bottom-right corner.</p>
+    
+    <div class="pricing-grid">
+      <!-- Starter Plan -->
+      <div class="pricing-card">
+        <div class="pricing-name">Starter Plan</div>
+        <div class="pricing-price">$29 <span>/month</span></div>
+        <p style="color:#94a3b8;font-size:13px;margin-bottom:16px;">Essential automated support for early-stage startups.</p>
+        <ul class="pricing-features">
+          <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><polyline points="20 6 9 17 4 12"/></svg> Up to 5 team seats</li>
+          <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><polyline points="20 6 9 17 4 12"/></svg> 10,000 chat messages/mo</li>
+          <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><polyline points="20 6 9 17 4 12"/></svg> Standard Supabase vector search</li>
+          <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><polyline points="20 6 9 17 4 12"/></svg> Community & forum support</li>
+          <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><polyline points="20 6 9 17 4 12"/></svg> 14-day money-back guarantee</li>
+        </ul>
+        <button class="btn-secondary" style="width:100%;justify-content:center;">Get Started</button>
+      </div>
+
+      <!-- Pro Plan (Featured) -->
+      <div class="pricing-card featured">
+        <div class="pricing-badge">Most Popular</div>
+        <div class="pricing-name">Pro Plan</div>
+        <div class="pricing-price">$99 <span>/month</span></div>
+        <p style="color:#94a3b8;font-size:13px;margin-bottom:16px;">Full enterprise telemetry and high-concurrency streaming.</p>
+        <ul class="pricing-features">
+          <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><polyline points="20 6 9 17 4 12"/></svg> <strong>Unlimited team seats</strong></li>
+          <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><polyline points="20 6 9 17 4 12"/></svg> <strong>100,000 chat messages/mo</strong></li>
+          <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><polyline points="20 6 9 17 4 12"/></svg> Priority HNSW vector indexing</li>
+          <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><polyline points="20 6 9 17 4 12"/></svg> Real-time token telemetry dashboard</li>
+          <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><polyline points="20 6 9 17 4 12"/></svg> 24/7 dedicated email support</li>
+        </ul>
+        <button class="btn-primary" style="width:100%;justify-content:center;">Upgrade to Pro</button>
+      </div>
+
+      <!-- Enterprise Plan -->
+      <div class="pricing-card">
+        <div class="pricing-name">Enterprise</div>
+        <div class="pricing-price">Custom <span>quote</span></div>
+        <p style="color:#94a3b8;font-size:13px;margin-bottom:16px;">Dedicated compute clusters and SOC2 compliance guarantees.</p>
+        <ul class="pricing-features">
+          <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><polyline points="20 6 9 17 4 12"/></svg> Dedicated compute instance</li>
+          <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><polyline points="20 6 9 17 4 12"/></svg> Custom model fine-tuning</li>
+          <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><polyline points="20 6 9 17 4 12"/></svg> 99.99% uptime SLA</li>
+          <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><polyline points="20 6 9 17 4 12"/></svg> Custom Rate Limit Allocations</li>
+          <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><polyline points="20 6 9 17 4 12"/></svg> Dedicated Slack connect channel</li>
+        </ul>
+        <button class="btn-secondary" style="width:100%;justify-content:center;">Contact Sales</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- FAQ Section (Seeded Knowledge Reference) -->
+  <section class="faq-section" id="faq">
+    <h2 class="section-title">Knowledge Base & Guardrails</h2>
+    <p class="section-desc">These items are indexed in Supabase pgvector and referenced with live source citations.</p>
+
+    <div class="faq-item">
+      <div class="faq-q">What is the 14-day refund policy?</div>
+      <div class="faq-a">We offer a 14-day no-questions-asked money-back guarantee for all self-serve plans. Simply email billing@acmecloud.ai within 14 days of purchase.</div>
+    </div>
+
+    <div class="faq-item">
+      <div class="faq-q">What are the SlowAPI rate limits?</div>
+      <div class="faq-a">Public website chat endpoints are limited to 20 requests per minute per IP address to prevent denial of service. Authenticated API endpoints support 1,000 req/min.</div>
+    </div>
+
+    <div class="faq-item">
+      <div class="faq-q">How does hallucination guardrail fallback work?</div>
+      <div class="faq-a">If a user asks about anything not covered in the indexed knowledge base (e.g. baking sourdough bread), the LLM strictly refuses to hallucinate and offers human support routing.</div>
+    </div>
+  </section>
+
+  <footer>
+    <p>© 2026 AcmeCloud AI — EmbedRAG Production Reference Implementation · Built with FastAPI, Supabase pgvector, and OpenAI</p>
+  </footer>
+
+  <!-- Telemetry Event Listener for Developer Card -->
+  <script>
+    window.addEventListener("embedrag:telemetry", function (event) {
+      const data = event.detail;
+      if (!data) return;
+
+      const sessionEl = document.getElementById("telem-session");
+      const latencyEl = document.getElementById("telem-latency");
+      const tokensEl = document.getElementById("telem-tokens");
+      const statusEl = document.getElementById("telemetry-status");
+
+      if (data.sessionId) {
+        sessionEl.textContent = data.sessionId.length > 18 
+          ? data.sessionId.substring(0, 18) + "..." 
+          : data.sessionId;
+        sessionEl.title = data.sessionId;
+      }
+      if (data.latencyMs !== undefined) {
+        latencyEl.textContent = data.latencyMs + " ms";
+      }
+      if (data.tokens !== undefined) {
+        tokensEl.textContent = data.tokens;
+      }
+      if (statusEl) {
+        statusEl.textContent = "● Turn Recorded (" + (data.latencyMs || 0) + "ms)";
+        statusEl.style.color = "#60a5fa";
+        statusEl.style.borderColor = "rgba(96, 165, 250, 0.4)";
+      }
+    });
+
+    document.getElementById("btn-trigger-widget").addEventListener("click", function () {
+      const launcher = document.querySelector(".embedrag-launcher");
+      if (launcher) launcher.click();
+    });
+  </script>
+
+  <!-- EmbedRAG Drop-In JavaScript -->
+  <script src="/static/widget.js" async></script>
+</body>
+</html>
