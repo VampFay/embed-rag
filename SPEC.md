@@ -269,3 +269,4 @@ $$;
    - `X-API-Key` header enforced with constant-time comparison.
 4. **Resilient Local Fallback**:
    - Built-in fallback database and mock LLM handlers ensure that tests and offline previews pass cleanly even before live Supabase or OpenAI credentials are configured.
+

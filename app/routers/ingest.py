@@ -65,11 +65,13 @@ async def ingest_knowledge(
             faqs_processed=faqs_processed
         )
 
-    # 3. Generate embeddings for all extracted chunks
-    logger.info(f"Generating embeddings for {len(all_chunks)} chunks...")
-    for chunk in all_chunks:
-        emb = await llm_service.generate_embedding(chunk["content"])
-        chunk["embedding"] = emb
+    # 3. High-speed batch embedding generation
+    logger.info(f"Generating batch embeddings for {len(all_chunks)} chunks...")
+    texts = [c["content"] for c in all_chunks]
+    embeddings = await llm_service.generate_embeddings_batch(texts, batch_size=50)
+
+    for idx, emb in enumerate(embeddings):
+        all_chunks[idx]["embedding"] = emb
 
     # 4. Save to Supabase pgvector
     total_inserted = await db_service.insert_document_chunks(all_chunks)

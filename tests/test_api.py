@@ -3,13 +3,7 @@ import pytest
 from httpx import AsyncClient, ASGITransport
 from app.main import app
 from app.config import settings
-from app.services.database import db_service
-
-
-@pytest.fixture(autouse=True)
-def setup_test_environment():
-    """Ensure in-memory mock store has demo data for offline testing."""
-    pass
+from app.services.llm import llm_service
 
 
 @pytest.mark.asyncio
@@ -25,14 +19,34 @@ async def test_health_check():
 
 
 @pytest.mark.asyncio
+async def test_static_files_and_landing_page():
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        # 1. Landing page
+        res_home = await client.get("/")
+        assert res_home.status_code == 200
+        assert "AcmeCloud AI" in res_home.text
+
+        # 2. Static Widget JavaScript
+        res_js = await client.get("/static/widget.js")
+        assert res_js.status_code == 200
+        assert "EmbedRAG" in res_js.text
+
+        # 3. Static Widget CSS
+        res_css = await client.get("/static/widget.css")
+        assert res_css.status_code == 200
+        assert "embedrag-launcher" in res_css.text
+
+
+@pytest.mark.asyncio
 async def test_ingest_unauthorized():
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as client:
-        # 1. Missing header
+        # Missing header
         res1 = await client.post("/api/v1/ingest", json={"faqs": []})
         assert res1.status_code == 401
 
-        # 2. Invalid header
+        # Invalid header
         res2 = await client.post(
             "/api/v1/ingest",
             headers={"X-API-Key": "invalid-secret-key"},
@@ -82,7 +96,6 @@ async def test_chat_input_validation():
 async def test_chat_stream_and_session_continuity():
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as client:
-        # Step 1: Send chat question
         chat_req = {
             "message": "What are your pricing tiers?",
             "visitor_id": "test_visitor_001"
@@ -94,7 +107,6 @@ async def test_chat_stream_and_session_continuity():
         tokens = []
         meta_event = None
 
-        # Parse SSE lines
         for line in res.text.split("\n"):
             line = line.strip()
             if line.startswith("data: "):
@@ -111,10 +123,8 @@ async def test_chat_stream_and_session_continuity():
         assert meta_event["tokens"] > 0
         assert meta_event["latency_ms"] >= 0
 
-        # Verify session ID was returned
         session_id = meta_event["session_id"]
 
-        # Step 2: Fetch session history
         history_res = await client.get(f"/api/v1/sessions/{session_id}")
         assert history_res.status_code == 200
         hist_data = history_res.json()
@@ -145,3 +155,35 @@ async def test_guardrail_fallback_on_unrelated_query():
 
         full_reply = "".join(tokens)
         assert "team" in full_reply.lower() or "support" in full_reply.lower() or "knowledge base" in full_reply.lower()
+
+
+@pytest.mark.asyncio
+async def test_friendly_greeting_handling():
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        chat_req = {
+            "message": "Hello!",
+            "visitor_id": "test_visitor_greeting"
+        }
+        res = await client.post("/api/v1/chat", json=chat_req)
+        assert res.status_code == 200
+
+        tokens = []
+        for line in res.text.split("\n"):
+            line = line.strip()
+            if line.startswith("data: "):
+                payload = json.loads(line[6:])
+                if payload.get("type") == "token":
+                    tokens.append(payload["content"])
+
+        reply = "".join(tokens).lower()
+        assert "hello" in reply or "welcome" in reply or "acmecloud" in reply
+
+
+@pytest.mark.asyncio
+async def test_batch_embedding_generation():
+    texts = ["First chunk of documentation", "Second chunk of documentation"]
+    embeddings = await llm_service.generate_embeddings_batch(texts, batch_size=2)
+    assert len(embeddings) == 2
+    assert len(embeddings[0]) == 1536
+    assert len(embeddings[1]) == 1536

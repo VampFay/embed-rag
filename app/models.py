@@ -1,7 +1,11 @@
-from datetime import datetime
-from typing import List, Optional, Dict, Any
+from datetime import datetime, timezone
+from typing import List, Optional, Dict, Any, Union
 from uuid import UUID
 from pydantic import BaseModel, Field, HttpUrl
+
+
+def get_utc_now() -> datetime:
+    return datetime.now(timezone.utc)
 
 
 class SourceCitation(BaseModel):
@@ -46,12 +50,12 @@ class FAQItem(BaseModel):
 
 
 class IngestRequest(BaseModel):
-    urls: Optional[List[HttpUrl]] = Field(
-        default=[],
+    urls: List[HttpUrl] = Field(
+        default_factory=list,
         description="List of public documentation or marketing web page URLs to scrape and ingest."
     )
-    faqs: Optional[List[FAQItem]] = Field(
-        default=[],
+    faqs: List[FAQItem] = Field(
+        default_factory=list,
         description="List of structured Question-Answer pairs to embed into the knowledge base."
     )
 
@@ -77,7 +81,7 @@ class IngestResponse(BaseModel):
     chunks_indexed: int = Field(..., description="Total text chunks embedded and saved to Supabase pgvector")
     urls_processed: int = Field(..., description="Count of URLs successfully fetched and indexed")
     faqs_processed: int = Field(..., description="Count of FAQs converted to chunks and indexed")
-    timestamp: datetime = Field(default_factory=datetime.utcnow)
+    timestamp: datetime = Field(default_factory=get_utc_now)
 
 
 class MessageResponse(BaseModel):
@@ -87,13 +91,13 @@ class MessageResponse(BaseModel):
     sources: List[SourceCitation] = Field(default_factory=list, description="Referenced sources for citations")
     tokens_used: int = Field(default=0, description="Total OpenAI tokens consumed (prompt + completion)")
     latency_ms: int = Field(default=0, description="Response generation time in milliseconds")
-    created_at: datetime = Field(..., description="Creation timestamp")
+    created_at: Union[datetime, str] = Field(..., description="Creation timestamp")
 
 
 class SessionHistoryResponse(BaseModel):
     session_id: UUID = Field(..., description="Chat session UUID")
     visitor_id: Optional[str] = Field(None, description="Visitor identifier")
-    created_at: datetime = Field(..., description="Session creation time")
+    created_at: Union[datetime, str] = Field(default_factory=get_utc_now, description="Session creation time")
     messages: List[MessageResponse] = Field(default_factory=list, description="Chronological conversation turns")
 
 
@@ -103,4 +107,4 @@ class HealthResponse(BaseModel):
     database_connected: bool = Field(..., description="True if Supabase connection is active")
     llm_connected: bool = Field(..., description="True if OpenAI API key is verified")
     vector_store: str = Field(default="supabase-pgvector")
-    timestamp: datetime = Field(default_factory=datetime.utcnow)
+    timestamp: datetime = Field(default_factory=get_utc_now)

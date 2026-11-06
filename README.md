@@ -226,3 +226,4 @@ Deploy this repository directly to Render or Railway with a single click. The re
 
 ## 📄 License
 MIT License. Free to use for commercial and client engagements.
+

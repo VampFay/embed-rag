@@ -16,11 +16,12 @@ KNOWLEDGE BASE CONTEXT:
 
 CRITICAL OPERATIONAL RULES:
 1. ONLY answer using facts explicitly stated in the KNOWLEDGE BASE CONTEXT above. Do not speculate, extrapolate, or use outside knowledge.
-2. If the user asks a question that is NOT directly answered in the provided context (e.g. general knowledge, unrelated topics, or missing product details), respond politely with:
+2. For casual friendly greetings (e.g. 'hi', 'hello', 'hey there'), greet the user warmly and invite them to ask about AcmeCloud features, pricing, or documentation.
+3. If the user asks a question about topics NOT answered in the provided context (e.g. general trivia, unrelated recipes, or missing product details), respond politely with:
    "I'm sorry, but I don't have enough information in our knowledge base to answer that accurately. Would you like me to connect you with our support team?"
-3. When referencing features, pricing, or policies, be exact. State numbers and limits accurately.
-4. Keep replies crisp, structured, and easy to read (use bullet points where appropriate).
-5. Maintain a friendly, professional SaaS support tone.
+4. When referencing features, pricing, or policies, be exact. State numbers and limits accurately.
+5. Keep replies crisp, structured, and easy to read (use bullet points where appropriate).
+6. Maintain a friendly, professional SaaS support tone.
 """
 
 
@@ -44,9 +45,21 @@ class LLMService:
     def is_connected(self) -> bool:
         return self._client is not None
 
+    def _mock_embedding(self, text: str) -> List[float]:
+        """Deterministic 1536-dim pseudo-vector for local development and offline testing."""
+        seed = int(hashlib.sha256(text.encode("utf-8")).hexdigest(), 16)
+        vec = []
+        for i in range(1536):
+            val = ((seed >> (i % 64)) & 0xFF) / 255.0 - 0.5
+            vec.append(round(val, 6))
+        norm = sum(x * x for x in vec) ** 0.5
+        if norm > 0:
+            vec = [round(x / norm, 6) for x in vec]
+        return vec
+
     async def generate_embedding(self, text: str) -> List[float]:
         """Generates a 1536-dimensional vector embedding for the input text."""
-        cleaned = text.strip().replace("\n", " ")
+        cleaned = text.strip().replace("\n", " ")[:8000]
         if not cleaned:
             return [0.0] * 1536
 
@@ -60,17 +73,31 @@ class LLMService:
             except Exception as exc:
                 logger.error(f"OpenAI embeddings call failed: {exc}. Generating deterministic mock embedding.")
 
-        # Deterministic 1536-dim pseudo-vector for local development/testing
-        seed = int(hashlib.sha256(cleaned.encode("utf-8")).hexdigest(), 16)
-        vec = []
-        for i in range(1536):
-            val = ((seed >> (i % 64)) & 0xFF) / 255.0 - 0.5
-            vec.append(round(val, 6))
-        # Normalize
-        norm = sum(x * x for x in vec) ** 0.5
-        if norm > 0:
-            vec = [round(x / norm, 6) for x in vec]
-        return vec
+        return self._mock_embedding(cleaned)
+
+    async def generate_embeddings_batch(self, texts: List[str], batch_size: int = 50) -> List[List[float]]:
+        """Generates embeddings in batches for high-speed indexing."""
+        if not texts:
+            return []
+
+        all_embeddings: List[List[float]] = []
+
+        if self._client:
+            for i in range(0, len(texts), batch_size):
+                batch = [t.strip().replace("\n", " ")[:8000] or " " for t in texts[i : i + batch_size]]
+                try:
+                    res = await self._client.embeddings.create(
+                        input=batch,
+                        model=settings.EMBEDDING_MODEL
+                    )
+                    sorted_data = sorted(res.data, key=lambda x: x.index)
+                    all_embeddings.extend([item.embedding for item in sorted_data])
+                except Exception as exc:
+                    logger.error(f"Batch embedding failed: {exc}. Using deterministic fallbacks.")
+                    all_embeddings.extend([self._mock_embedding(t) for t in batch])
+            return all_embeddings
+
+        return [self._mock_embedding(t.strip().replace("\n", " ")[:8000]) for t in texts]
 
     async def stream_rag_response(
         self,
@@ -79,10 +106,10 @@ class LLMService:
         chat_history: List[Dict[str, Any]]
     ) -> AsyncGenerator[Dict[str, Any], None]:
         """
-        Asynchronously streams the RAG chat completion tokens.
-        Yields events:
+        Asynchronously streams RAG completion tokens.
+        Yields:
           {"type": "token", "content": "..."}
-        And on stream completion:
+        And on completion:
           {"type": "usage", "tokens": int, "prompt_tokens": int, "completion_tokens": int}
         """
         # Format context chunks
@@ -107,12 +134,12 @@ class LLMService:
             if role in ("user", "assistant") and content:
                 messages.append({"role": role, "content": content})
 
-        # Append current user prompt
         messages.append({"role": "user", "content": query})
 
         total_tokens = 0
         prompt_tokens = 0
         completion_tokens = 0
+        tokens_emitted = False
 
         if self._client:
             try:
@@ -126,7 +153,6 @@ class LLMService:
                 )
 
                 async for chunk in stream:
-                    # Check for token usage in the final stream chunk
                     if hasattr(chunk, "usage") and chunk.usage:
                         prompt_tokens = chunk.usage.prompt_tokens or 0
                         completion_tokens = chunk.usage.completion_tokens or 0
@@ -135,9 +161,9 @@ class LLMService:
                     if chunk.choices and len(chunk.choices) > 0:
                         delta = chunk.choices[0].delta
                         if delta and delta.content:
+                            tokens_emitted = True
                             yield {"type": "token", "content": delta.content}
 
-                # If usage was not captured via stream_options, provide sensible estimate
                 if total_tokens == 0:
                     prompt_tokens = int(len(system_prompt + query) / 4)
                     completion_tokens = 50
@@ -151,22 +177,38 @@ class LLMService:
                 }
                 return
             except Exception as exc:
-                logger.error(f"OpenAI chat completion error: {exc}. Falling back to simulation.")
+                logger.error(f"OpenAI chat completion error: {exc}")
+                if tokens_emitted:
+                    # If we already yielded tokens, yield error notice and finish
+                    yield {"type": "token", "content": "\n\n[Response interrupted due to network issue]"}
+                    yield {"type": "usage", "tokens": 50, "prompt_tokens": 25, "completion_tokens": 25}
+                    return
 
         # Fallback simulation for offline testing / demo without OpenAI credits
-        await asyncio.sleep(0.05)
+        await asyncio.sleep(0.04)
         simulated_text = ""
-        
-        # Check if query matches pricing, refund, or general demo queries
-        q_lower = query.lower()
-        if "pricing" in q_lower or "price" in q_lower or "cost" in q_lower or "tier" in q_lower:
+        q_lower = query.lower().strip()
+        q_clean = "".join(ch for ch in q_lower if ch.isalnum() or ch.isspace()).strip()
+        q_words = q_clean.split()
+
+        is_greeting = (
+            q_clean in ("hi", "hello", "hey", "hey there", "good morning", "good evening", "howdy")
+            or (len(q_words) <= 3 and any(w in ("hi", "hello", "hey", "greetings") for w in q_words))
+        )
+
+        if is_greeting:
+            simulated_text = (
+                "Hello! Welcome to AcmeCloud AI. I'm here to assist with any questions about our workflow infrastructure, "
+                "pricing tiers, API rate limits, or documentation. How can I help you today?"
+            )
+        elif any(k in q_clean for k in ("pricing", "price", "cost", "tier", "plan")):
             simulated_text = (
                 "We offer two primary plans tailored for growing teams:\n\n"
-                "- **Starter Plan**: $29/month — Includes 5 team members, 10,000 queries/month, and standard vector search.\n"
-                "- **Pro Plan**: $99/month — Unlimited team members, 100,000 queries/month, real-time telemetry, and priority Supabase pgvector indexing.\n\n"
+                "- **Starter Plan**: $29/month — Includes 5 team seats, 10,000 queries/month, and standard vector search.\n"
+                "- **Pro Plan**: $99/month — Unlimited team seats, 100,000 queries/month, real-time telemetry, and priority Supabase pgvector indexing.\n\n"
                 "We also offer custom Enterprise solutions with dedicated infrastructure and SOC2 compliance."
             )
-        elif "refund" in q_lower or "money back" in q_lower:
+        elif any(k in q_clean for k in ("refund", "money back", "return policy")):
             simulated_text = (
                 "We offer a **14-day no-questions-asked money-back guarantee** on all self-serve plans. "
                 "If you are not completely satisfied, simply contact support within 14 days of subscribing for a full refund."
@@ -182,7 +224,6 @@ class LLMService:
                 "Would you like me to connect you with our support team?"
             )
         elif context_chunks:
-            # Answer using the first chunk content
             c = context_chunks[0]
             simulated_text = f"Based on our documentation regarding {c.get('title')}:\n\n{c.get('content')[:350]}..."
         else:
@@ -191,12 +232,11 @@ class LLMService:
                 "Would you like me to connect you with our support team?"
             )
 
-        # Stream words smoothly
         words = simulated_text.split(" ")
         for i, word in enumerate(words):
             chunk_str = word + (" " if i < len(words) - 1 else "")
             yield {"type": "token", "content": chunk_str}
-            await asyncio.sleep(0.02)
+            await asyncio.sleep(0.015)
 
         est_prompt = int(len(system_prompt + query) / 4)
         est_completion = int(len(simulated_text) / 4)

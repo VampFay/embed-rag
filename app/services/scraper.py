@@ -47,7 +47,7 @@ def chunk_text_by_tokens(
 
         return chunks
     except Exception as exc:
-        logger.warning(f"Tiktoken chunking error, falling back to word chunking: {exc}")
+        logger.debug(f"Tiktoken chunking unavailable, using word chunking: {exc}")
         # Word-based fallback (~4 chars/token approximation)
         words = cleaned.split(" ")
         word_chunk_size = int(max_tokens * 0.75)
@@ -163,3 +163,4 @@ def process_faqs_into_chunks(faqs: List[Dict[str, Any]]) -> List[Dict[str, Any]]
             }
         })
     return structured_chunks
+

@@ -1,5 +1,6 @@
 import json
 import time
+import asyncio
 from uuid import UUID
 from typing import AsyncGenerator, Dict, Any, List
 from fastapi import APIRouter, Request, HTTPException, status, Depends
@@ -40,78 +41,90 @@ async def chat_event_generator(
     start_time = time.perf_counter()
     full_response_text = []
 
-    # 1. Ensure chat session exists in database
-    session_data = await db_service.get_or_create_session(
-        session_id=chat_req.session_id,
-        visitor_id=chat_req.visitor_id
-    )
-    current_session_id = session_data["id"]
+    try:
+        # 1. Ensure chat session exists in database
+        session_data = await db_service.get_or_create_session(
+            session_id=chat_req.session_id,
+            visitor_id=chat_req.visitor_id
+        )
+        current_session_id = session_data["id"]
 
-    # 2. Persist the user message to chat_messages
-    await db_service.save_message(
-        session_id=UUID(current_session_id),
-        role="user",
-        content=chat_req.message,
-        sources=[],
-        tokens_used=0,
-        latency_ms=0
-    )
+        # 2. Persist the user message to chat_messages
+        await db_service.save_message(
+            session_id=UUID(current_session_id),
+            role="user",
+            content=chat_req.message,
+            sources=[],
+            tokens_used=0,
+            latency_ms=0
+        )
 
-    # 3. Embed user question & retrieve semantic context chunks
-    query_vector = await llm_service.generate_embedding(chat_req.message)
-    matched_chunks = await db_service.search_similar_chunks(
-        query_embedding=query_vector,
-        threshold=0.35,
-        count=4
-    )
-    sources = deduplicate_sources(matched_chunks)
+        # 3. Embed user question & retrieve semantic context chunks
+        query_vector = await llm_service.generate_embedding(chat_req.message)
+        matched_chunks = await db_service.search_similar_chunks(
+            query_embedding=query_vector,
+            threshold=0.35,
+            count=4
+        )
+        sources = deduplicate_sources(matched_chunks)
 
-    # 4. Fetch recent conversation history (last 6 messages)
-    recent_history = await db_service.get_recent_messages(
-        session_id=UUID(current_session_id),
-        limit=6
-    )
+        # 4. Fetch recent conversation history (last 6 messages)
+        recent_history = await db_service.get_recent_messages(
+            session_id=UUID(current_session_id),
+            limit=6
+        )
 
-    # 5. Stream response tokens
-    total_tokens = 0
-    async for event in llm_service.stream_rag_response(
-        query=chat_req.message,
-        context_chunks=matched_chunks,
-        chat_history=recent_history
-    ):
-        if event.get("type") == "token":
-            full_response_text.append(event["content"])
-            payload = {"type": "token", "content": event["content"]}
-            yield f"data: {json.dumps(payload)}\n\n"
-        elif event.get("type") == "usage":
-            total_tokens = event.get("tokens", 0)
+        # 5. Stream response tokens
+        total_tokens = 0
+        async for event in llm_service.stream_rag_response(
+            query=chat_req.message,
+            context_chunks=matched_chunks,
+            chat_history=recent_history
+        ):
+            if event.get("type") == "token":
+                full_response_text.append(event["content"])
+                payload = {"type": "token", "content": event["content"]}
+                yield f"data: {json.dumps(payload)}\n\n"
+            elif event.get("type") == "usage":
+                total_tokens = event.get("tokens", 0)
 
-    # 6. Stream completion telemetry & persist assistant message
-    elapsed_ms = int((time.perf_counter() - start_time) * 1000)
-    complete_text = "".join(full_response_text).strip()
+        # 6. Stream completion telemetry & persist assistant message
+        elapsed_ms = int((time.perf_counter() - start_time) * 1000)
+        complete_text = "".join(full_response_text).strip()
 
-    # If tokens were not reported by provider, estimate based on length
-    if total_tokens <= 0:
-        total_tokens = max(int(len(complete_text + chat_req.message) / 4), 30)
+        # If tokens were not reported by provider, estimate based on length
+        if total_tokens <= 0:
+            total_tokens = max(int(len(complete_text + chat_req.message) / 4), 30)
 
-    await db_service.save_message(
-        session_id=UUID(current_session_id),
-        role="assistant",
-        content=complete_text,
-        sources=sources,
-        tokens_used=total_tokens,
-        latency_ms=elapsed_ms
-    )
+        await db_service.save_message(
+            session_id=UUID(current_session_id),
+            role="assistant",
+            content=complete_text,
+            sources=sources,
+            tokens_used=total_tokens,
+            latency_ms=elapsed_ms
+        )
 
-    # Send final metadata event containing source citations, tokens, and latency
-    meta_payload = {
-        "type": "meta",
-        "session_id": current_session_id,
-        "sources": sources,
-        "latency_ms": elapsed_ms,
-        "tokens": total_tokens
-    }
-    yield f"data: {json.dumps(meta_payload)}\n\n"
+        # Send final metadata event containing source citations, tokens, and latency
+        meta_payload = {
+            "type": "meta",
+            "session_id": current_session_id,
+            "sources": sources,
+            "latency_ms": elapsed_ms,
+            "tokens": total_tokens
+        }
+        yield f"data: {json.dumps(meta_payload)}\n\n"
+
+    except asyncio.CancelledError:
+        logger.info("Client disconnected during SSE stream")
+        raise
+    except Exception as exc:
+        logger.exception(f"Unexpected streaming exception: {exc}")
+        err_payload = {
+            "type": "error",
+            "message": "A temporary streaming error occurred. Please try again."
+        }
+        yield f"data: {json.dumps(err_payload)}\n\n"
 
 
 @router.post(

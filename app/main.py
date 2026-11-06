@@ -37,10 +37,13 @@ app.add_exception_handler(RequestValidationError, validation_exception_handler)
 
 # Custom Middlewares
 app.add_middleware(RequestIDMiddleware)
+
+# Standard compliant CORS handling (disallow allow_credentials with wildcard '*')
+allow_creds = False if settings.cors_origins == ["*"] else True
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origins,
-    allow_credentials=True,
+    allow_credentials=allow_creds,
     allow_methods=["*"],
     allow_headers=["*"],
 )

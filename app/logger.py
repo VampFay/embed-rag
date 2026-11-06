@@ -74,8 +74,9 @@ async def validation_exception_handler(request: Request, exc: RequestValidationE
         f"Validation error on {request.method} {request.url.path}: {exc.errors()}",
         extra={"request_id": req_id}
     )
+    # Using integer 422 to avoid starlette deprecation warning
     return JSONResponse(
-        status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+        status_code=422,
         content={
             "error": "ValidationError",
             "message": "The request body or parameters failed validation.",

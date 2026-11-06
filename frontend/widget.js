@@ -6,7 +6,7 @@
   const STORAGE_KEY = "embedrag_session_id";
   const API_BASE = "";
 
-  // Helper: Simple Markdown Formatter
+  // Helper: Secure Markdown & Syntax Formatter
   function formatMarkdown(text) {
     if (!text) return "";
     let html = text
@@ -14,24 +14,44 @@
       .replace(/</g, "&lt;")
       .replace(/>/g, "&gt;");
 
+    // Code blocks ```code```
+    html = html.replace(/```([a-zA-Z0-9_-]*)\n([\s\S]*?)```/g, function (_, lang, code) {
+      return "<pre style='background:#1e293b;color:#f8fafc;padding:10px 12px;border-radius:8px;font-family:monospace;font-size:12px;overflow-x:auto;margin:8px 0;'><code>" + code.trim() + "</code></pre>";
+    });
+
+    // Inline code `code`
+    html = html.replace(/`([^`]+)`/g, "<code style='background:#e2e8f0;padding:2px 5px;border-radius:4px;font-family:monospace;font-size:12px;color:#0f172a;'>$1</code>");
+
     // Bold **text**
     html = html.replace(/\*\*(.*?)\*\*/g, "<strong>$1</strong>");
 
-    // Inline code `code`
-    html = html.replace(/`([^`]+)`/g, "<code style='background:#e2e8f0;padding:2px 5px;border-radius:4px;font-family:monospace;font-size:12px;'>$1</code>");
+    // Italic *text*
+    html = html.replace(/\*([^\*]+)\*/g, "<em>$1</em>");
 
-    // Unordered lists
-    html = html.replace(/^\s*-\s+(.*)$/gm, "<li style='margin-left: 18px; margin-bottom: 4px;'>$1</li>");
-    if (html.includes("<li")) {
-      html = html.replace(/(<li.*<\/li>)/s, "<ul style='padding-left:0;margin:6px 0;'>$1</ul>");
-    }
+    // Markdown links [title](url)
+    html = html.replace(/\[([^\]]+)\]\((https?:\/\/[^\s\)]+)\)/g, "<a href='$2' target='_blank' rel='noopener noreferrer' style='color:#2563eb;text-decoration:underline;'>$1</a>");
 
-    // Numbered lists
-    html = html.replace(/^\s*(\d+)\.\s+(.*)$/gm, "<li style='margin-left: 18px; margin-bottom: 4px;'>$2</li>");
+    // Unordered lists (- item or * item)
+    html = html.replace(/^\s*[-*]\s+(.*)$/gm, "<li class='embedrag-li-bullet'>$1</li>");
+    html = html.replace(/(<li class='embedrag-li-bullet'>.*?<\/li>(\s*<li class='embedrag-li-bullet'>.*?<\/li>)*)/gs, "<ul style='padding-left:18px;margin:6px 0;'>$1</ul>");
+
+    // Numbered lists (1. item)
+    html = html.replace(/^\s*(\d+)\.\s+(.*)$/gm, "<li class='embedrag-li-number'>$2</li>");
+    html = html.replace(/(<li class='embedrag-li-number'>.*?<\/li>(\s*<li class='embedrag-li-number'>.*?<\/li>)*)/gs, "<ol style='padding-left:18px;margin:6px 0;'>$1</ol>");
 
     // Paragraph breaks
     html = html.replace(/\n\n/g, "<br/><br/>").replace(/\n/g, "<br/>");
     return html;
+  }
+
+  // URL Sanitizer to prevent javascript: or data: injection
+  function sanitizeUrl(url) {
+    if (!url) return "#";
+    const trimmed = String(url).trim();
+    if (trimmed.startsWith("https://") || trimmed.startsWith("http://")) {
+      return trimmed;
+    }
+    return "#";
   }
 
   class EmbedRAGWidget {
@@ -45,7 +65,7 @@
     }
 
     initUI() {
-      // 1. Inject Launcher Button
+      // 1. Inject Launcher Floating Button
       this.launcher = document.createElement("button");
       this.launcher.className = "embedrag-launcher";
       this.launcher.setAttribute("aria-label", "Open AcmeCloud AI Assistant");
@@ -114,10 +134,17 @@
       this.launcher.addEventListener("click", () => this.toggleChat());
       this.container.querySelector("#embedrag-btn-close").addEventListener("click", () => this.toggleChat(false));
       
+      // Close on ESC key
+      document.addEventListener("keydown", (e) => {
+        if (e.key === "Escape" && this.isOpen) {
+          this.toggleChat(false);
+        }
+      });
+
       // Reset Session
       this.container.querySelector("#embedrag-btn-reset").addEventListener("click", () => this.resetSession());
 
-      // Send message
+      // Send message form
       this.form.addEventListener("submit", (e) => {
         e.preventDefault();
         const text = this.inputBox.value.trim();
@@ -146,7 +173,6 @@
         this.sessionId = null;
         this.messageList.innerHTML = "";
         this.renderWelcome();
-        // Dispatch telemetry reset
         window.dispatchEvent(new CustomEvent("embedrag:telemetry", {
           detail: { sessionId: "New Session Pending", latencyMs: 0, tokens: 0 }
         }));
@@ -176,7 +202,6 @@
       `;
       this.messageList.appendChild(welcomeRow);
 
-      // Attach click handlers to prompt chips
       welcomeRow.querySelectorAll(".embedrag-chip").forEach((chip) => {
         chip.addEventListener("click", () => {
           const prompt = chip.getAttribute("data-prompt");
@@ -235,15 +260,16 @@
       bubble.innerHTML = formatMarkdown(content);
       row.appendChild(bubble);
 
-      // Render sources if available
+      // Render verified sources
       if (sources && sources.length > 0) {
         const sourcesDiv = document.createElement("div");
         sourcesDiv.className = "embedrag-sources";
         sourcesDiv.innerHTML = `<span class="embedrag-sources-label">Sources:</span>`;
         sources.forEach((src) => {
+          const cleanUrl = sanitizeUrl(src.url);
           const pill = document.createElement("a");
           pill.className = "embedrag-source-pill";
-          pill.href = src.url;
+          pill.href = cleanUrl;
           pill.target = "_blank";
           pill.rel = "noopener noreferrer";
           pill.innerHTML = `🔗 ${src.title || "Documentation"}`;
@@ -252,7 +278,7 @@
         row.appendChild(sourcesDiv);
       }
 
-      // Render micro-telemetry if available
+      // Render micro-telemetry
       if (telemetry && (telemetry.tokens || telemetry.latency)) {
         const telemDiv = document.createElement("div");
         telemDiv.className = "embedrag-msg-telemetry";
@@ -326,6 +352,9 @@
                     this.sessionId = eventData.session_id;
                     localStorage.setItem(STORAGE_KEY, this.sessionId);
                   }
+                } else if (eventData.type === "error") {
+                  accumulatedText += `\n\n⚠️ <em>${eventData.message || "Streaming error"}</em>`;
+                  bubble.innerHTML = formatMarkdown(accumulatedText);
                 }
               } catch (e) {
                 console.error("SSE parse error", e, trimmed);
@@ -341,16 +370,16 @@
         this.isStreaming = false;
         this.sendBtn.disabled = false;
 
-        // Render sources and telemetry from meta event
         if (metaReceived) {
           if (metaReceived.sources && metaReceived.sources.length > 0) {
             const sourcesDiv = document.createElement("div");
             sourcesDiv.className = "embedrag-sources";
             sourcesDiv.innerHTML = `<span class="embedrag-sources-label">Sources:</span>`;
             metaReceived.sources.forEach((src) => {
+              const cleanUrl = sanitizeUrl(src.url);
               const pill = document.createElement("a");
               pill.className = "embedrag-source-pill";
-              pill.href = src.url;
+              pill.href = cleanUrl;
               pill.target = "_blank";
               pill.rel = "noopener noreferrer";
               pill.innerHTML = `🔗 ${src.title || "Documentation"}`;
@@ -364,7 +393,6 @@
           telemDiv.innerHTML = `<span>⚡ ${metaReceived.latency_ms}ms</span><span>·</span><span>📊 ${metaReceived.tokens} tokens</span>`;
           row.appendChild(telemDiv);
 
-          // Broadcast to Developer Telemetry Panel on landing page
           window.dispatchEvent(new CustomEvent("embedrag:telemetry", {
             detail: {
               sessionId: metaReceived.session_id,

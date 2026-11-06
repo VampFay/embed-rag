@@ -1,11 +1,15 @@
 import uuid
 import math
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import List, Dict, Any, Optional
 from uuid import UUID
 from supabase import create_client, Client
 from app.config import settings
 from app.logger import logger
+
+
+def get_iso_now() -> str:
+    return datetime.now(timezone.utc).isoformat()
 
 
 class InMemoryDatabaseFallback:
@@ -29,7 +33,7 @@ class InMemoryDatabaseFallback:
             "id": sid_str,
             "visitor_id": visitor_id,
             "metadata": {},
-            "created_at": datetime.utcnow().isoformat()
+            "created_at": get_iso_now()
         }
         self.sessions[sid_str] = session_record
         return session_record
@@ -37,13 +41,13 @@ class InMemoryDatabaseFallback:
     def get_recent_messages(self, session_id: UUID, limit: int = 6) -> List[Dict[str, Any]]:
         sid_str = str(session_id)
         matching = [m for m in self.messages if m["session_id"] == sid_str]
-        matching.sort(key=lambda x: x["created_at"])
+        matching.sort(key=lambda x: str(x["created_at"]))
         return matching[-limit:]
 
     def get_all_session_messages(self, session_id: UUID) -> List[Dict[str, Any]]:
         sid_str = str(session_id)
         matching = [m for m in self.messages if m["session_id"] == sid_str]
-        matching.sort(key=lambda x: x["created_at"])
+        matching.sort(key=lambda x: str(x["created_at"]))
         return matching
 
     def save_message(
@@ -63,7 +67,7 @@ class InMemoryDatabaseFallback:
             "sources": sources or [],
             "tokens_used": tokens_used,
             "latency_ms": latency_ms,
-            "created_at": datetime.utcnow().isoformat()
+            "created_at": get_iso_now()
         }
         self.next_message_id += 1
         self.messages.append(msg)
@@ -78,7 +82,7 @@ class InMemoryDatabaseFallback:
                 "content": c.get("content", ""),
                 "metadata": c.get("metadata", {}),
                 "embedding": c.get("embedding", []),
-                "created_at": datetime.utcnow().isoformat()
+                "created_at": get_iso_now()
             }
             self.next_doc_id += 1
             self.documents.append(doc)
@@ -98,7 +102,7 @@ class InMemoryDatabaseFallback:
             doc_emb = doc.get("embedding", [])
             sim = 0.0
             if doc_emb and query_embedding and len(doc_emb) == len(query_embedding):
-                # Cosine similarity
+                # Cosine similarity: (A · B) / (||A|| * ||B||)
                 dot = sum(a * b for a, b in zip(doc_emb, query_embedding))
                 norm_a = math.sqrt(sum(a * a for a in doc_emb))
                 norm_b = math.sqrt(sum(b * b for b in query_embedding))
@@ -244,7 +248,6 @@ class DatabaseService:
             return fallback_db.insert_document_chunks(chunks)
 
         try:
-            # Batch insert chunks
             batch_size = 50
             total_inserted = 0
             for i in range(0, len(chunks), batch_size):

@@ -99,7 +99,6 @@ SAAS_FAQS: List[Dict[str, Any]] = [
     }
 ]
 
-# Static documentation snapshots to ensure immediate offline demo availability
 PREPACKAGED_DOCS = [
     {
         "title": "FastAPI First Steps & Streaming Guide",
@@ -149,7 +148,7 @@ async def seed_knowledge_base():
     logger.info(f"Processing {len(SAAS_FAQS)} core SaaS FAQ items...")
     faq_chunks = process_faqs_into_chunks(SAAS_FAQS)
 
-    # 2. Process URLs (with prepackaged fallback for offline reliability)
+    # 2. Process URLs
     url_chunks = []
     for doc in PREPACKAGED_DOCS:
         chunks = chunk_text_by_tokens(doc["text"], max_tokens=400, overlap_tokens=40)
@@ -173,11 +172,13 @@ async def seed_knowledge_base():
     all_chunks = faq_chunks + url_chunks
     logger.info(f"Total chunks assembled for indexing: {len(all_chunks)}")
 
-    # 3. Compute Embeddings
-    logger.info("Computing 1536-dimensional embeddings for all chunks...")
-    for idx, chunk in enumerate(all_chunks, 1):
-        emb = await llm_service.generate_embedding(chunk["content"])
-        chunk["embedding"] = emb
+    # 3. High-speed batch embeddings
+    logger.info("Computing 1536-dimensional embeddings in batches...")
+    texts = [c["content"] for c in all_chunks]
+    embeddings = await llm_service.generate_embeddings_batch(texts, batch_size=50)
+
+    for idx, emb in enumerate(embeddings):
+        all_chunks[idx]["embedding"] = emb
 
     # 4. Insert into Supabase / Fallback database
     inserted_count = await db_service.insert_document_chunks(all_chunks)
