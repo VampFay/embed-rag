@@ -49,7 +49,13 @@ async def chat_event_generator(
         )
         current_session_id = session_data["id"]
 
-        # 2. Persist the user message to chat_messages
+        # 2. Fetch prior conversation history (last 6 messages) BEFORE persisting current turn
+        recent_history = await db_service.get_recent_messages(
+            session_id=UUID(current_session_id),
+            limit=6
+        )
+
+        # 3. Persist the current user message to chat_messages
         await db_service.save_message(
             session_id=UUID(current_session_id),
             role="user",
@@ -59,20 +65,15 @@ async def chat_event_generator(
             latency_ms=0
         )
 
-        # 3. Embed user question & retrieve semantic context chunks
+        # 4. Embed user question & retrieve semantic context chunks
         query_vector = await llm_service.generate_embedding(chat_req.message)
         matched_chunks = await db_service.search_similar_chunks(
             query_embedding=query_vector,
             threshold=0.35,
-            count=4
+            count=4,
+            query_text=chat_req.message
         )
         sources = deduplicate_sources(matched_chunks)
-
-        # 4. Fetch recent conversation history (last 6 messages)
-        recent_history = await db_service.get_recent_messages(
-            session_id=UUID(current_session_id),
-            limit=6
-        )
 
         # 5. Stream response tokens
         total_tokens = 0

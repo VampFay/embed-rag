@@ -191,9 +191,13 @@ class LLMService:
         q_clean = "".join(ch for ch in q_lower if ch.isalnum() or ch.isspace()).strip()
         q_words = q_clean.split()
 
+        greeting_phrases = (
+            "hi", "hello", "hey", "hey there", "good morning", "good evening", "howdy",
+            "hlo", "heya", "hiya", "yo", "sup", "hola", "greetings"
+        )
         is_greeting = (
-            q_clean in ("hi", "hello", "hey", "hey there", "good morning", "good evening", "howdy")
-            or (len(q_words) <= 3 and any(w in ("hi", "hello", "hey", "greetings") for w in q_words))
+            q_clean in greeting_phrases
+            or (len(q_words) <= 3 and any(w in greeting_phrases for w in q_words))
         )
 
         if is_greeting:

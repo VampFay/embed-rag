@@ -6,6 +6,18 @@
   const STORAGE_KEY = "embedrag_session_id";
   const API_BASE = "";
 
+  const CHAT_ICON_SVG = `
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path>
+    </svg>
+  `;
+
+  const CLOSE_ICON_SVG = `
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+      <polyline points="6 9 12 15 18 9"></polyline>
+    </svg>
+  `;
+
   // Helper: Secure Markdown & Syntax Formatter
   function formatMarkdown(text) {
     if (!text) return "";
@@ -69,11 +81,7 @@
       this.launcher = document.createElement("button");
       this.launcher.className = "embedrag-launcher";
       this.launcher.setAttribute("aria-label", "Open AcmeCloud AI Assistant");
-      this.launcher.innerHTML = `
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path>
-        </svg>
-      `;
+      this.launcher.innerHTML = CHAT_ICON_SVG;
       document.body.appendChild(this.launcher);
 
       // 2. Inject Container Card
@@ -106,6 +114,11 @@
         </div>
 
         <div class="embedrag-footer">
+          <div class="embedrag-quick-pills" id="embedrag-quick-pills">
+            <button type="button" class="embedrag-quick-pill" data-prompt="What are your pricing tiers?">Pricing</button>
+            <button type="button" class="embedrag-quick-pill" data-prompt="What is your refund policy?">Refunds</button>
+            <button type="button" class="embedrag-quick-pill" data-prompt="What are the API rate limits?">Rate Limits</button>
+          </div>
           <form class="embedrag-input-wrapper" id="embedrag-form">
             <input 
               type="text" 
@@ -141,6 +154,16 @@
         }
       });
 
+      // Quick-ask pills click handlers
+      this.container.querySelectorAll(".embedrag-quick-pill").forEach((pill) => {
+        pill.addEventListener("click", () => {
+          const prompt = pill.getAttribute("data-prompt");
+          if (prompt && !this.isStreaming) {
+            this.sendMessage(prompt);
+          }
+        });
+      });
+
       // Reset Session
       this.container.querySelector("#embedrag-btn-reset").addEventListener("click", () => this.resetSession());
 
@@ -157,13 +180,17 @@
 
     toggleChat(forceState) {
       this.isOpen = typeof forceState === "boolean" ? forceState : !this.isOpen;
+      document.body.classList.toggle("embedrag-widget-active", this.isOpen);
+
       if (this.isOpen) {
         this.container.classList.add("embedrag-open");
-        this.launcher.style.transform = "rotate(90deg) scale(0.9)";
+        this.launcher.innerHTML = CLOSE_ICON_SVG;
+        this.launcher.setAttribute("aria-label", "Close AcmeCloud AI Assistant");
         setTimeout(() => this.inputBox.focus(), 200);
       } else {
         this.container.classList.remove("embedrag-open");
-        this.launcher.style.transform = "none";
+        this.launcher.innerHTML = CHAT_ICON_SVG;
+        this.launcher.setAttribute("aria-label", "Open AcmeCloud AI Assistant");
       }
     }
 

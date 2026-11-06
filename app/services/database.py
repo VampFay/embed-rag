@@ -92,10 +92,18 @@ class InMemoryDatabaseFallback:
         self,
         query_embedding: List[float],
         threshold: float = 0.35,
-        count: int = 4
+        count: int = 4,
+        query_text: Optional[str] = None
     ) -> List[Dict[str, Any]]:
         if not self.documents:
             return []
+
+        # Extract meaningful keywords for offline fallback matching
+        query_words = set()
+        if query_text:
+            clean_q = "".join(ch for ch in query_text.lower() if ch.isalnum() or ch.isspace())
+            stop_words = {"what", "are", "your", "is", "the", "how", "do", "you", "to", "for", "a", "an", "and", "in", "of", "on", "can", "i"}
+            query_words = {w for w in clean_q.split() if len(w) > 2 and w not in stop_words}
 
         scored = []
         for doc in self.documents:
@@ -108,9 +116,16 @@ class InMemoryDatabaseFallback:
                 norm_b = math.sqrt(sum(b * b for b in query_embedding))
                 if norm_a > 0 and norm_b > 0:
                     sim = dot / (norm_a * norm_b)
-            else:
-                # If embeddings are empty/mocked, assign high match for demo content
-                sim = 0.85
+
+            # In offline/mock mode, enhance scoring using keyword matching against title and content
+            if not settings.is_openai_configured and query_words:
+                doc_text = (doc.get("title", "") + " " + doc.get("content", "")).lower()
+                doc_words = set("".join(ch for ch in doc_text if ch.isalnum() or ch.isspace()).split())
+                overlap = query_words.intersection(doc_words)
+                if overlap:
+                    sim = max(sim, 0.85 + min(len(overlap) * 0.03, 0.12))
+                else:
+                    sim = min(sim, 0.20)
 
             if sim >= threshold:
                 scored.append({
@@ -187,11 +202,11 @@ class DatabaseService:
                 self._supabase.table("chat_messages")
                 .select("id, session_id, role, content, sources, tokens_used, latency_ms, created_at")
                 .eq("session_id", str(session_id))
-                .order("created_at", desc=False)
+                .order("created_at", desc=True)
                 .limit(limit)
                 .execute()
             )
-            return res.data or []
+            return list(reversed(res.data or []))
         except Exception as exc:
             logger.error(f"Supabase get_recent_messages failed: {exc}. Falling back to in-memory store.")
             return fallback_db.get_recent_messages(session_id, limit)
@@ -263,10 +278,11 @@ class DatabaseService:
         self,
         query_embedding: List[float],
         threshold: float = 0.35,
-        count: int = 4
+        count: int = 4,
+        query_text: Optional[str] = None
     ) -> List[Dict[str, Any]]:
         if not self._supabase:
-            return fallback_db.search_similar_chunks(query_embedding, threshold, count)
+            return fallback_db.search_similar_chunks(query_embedding, threshold, count, query_text=query_text)
 
         try:
             params = {
@@ -278,7 +294,7 @@ class DatabaseService:
             return res.data or []
         except Exception as exc:
             logger.error(f"Supabase match_documents RPC failed: {exc}. Using fallback search.")
-            return fallback_db.search_similar_chunks(query_embedding, threshold, count)
+            return fallback_db.search_similar_chunks(query_embedding, threshold, count, query_text=query_text)
 
 
 db_service = DatabaseService()

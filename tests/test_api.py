@@ -122,6 +122,8 @@ async def test_chat_stream_and_session_continuity():
         assert "session_id" in meta_event
         assert meta_event["tokens"] > 0
         assert meta_event["latency_ms"] >= 0
+        assert len(meta_event["sources"]) >= 1
+        assert any("pricing" in s["url"].lower() or "pricing" in s["title"].lower() for s in meta_event["sources"])
 
         session_id = meta_event["session_id"]
 
@@ -129,9 +131,11 @@ async def test_chat_stream_and_session_continuity():
         assert history_res.status_code == 200
         hist_data = history_res.json()
         assert hist_data["session_id"] == session_id
-        assert len(hist_data["messages"]) >= 2
+        assert len(hist_data["messages"]) == 2
         assert hist_data["messages"][0]["role"] == "user"
         assert hist_data["messages"][1]["role"] == "assistant"
+        # Confirm user message was not duplicated
+        assert hist_data["messages"][0]["content"] == "What are your pricing tiers?"
 
 
 @pytest.mark.asyncio
@@ -161,23 +165,24 @@ async def test_guardrail_fallback_on_unrelated_query():
 async def test_friendly_greeting_handling():
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as client:
-        chat_req = {
-            "message": "Hello!",
-            "visitor_id": "test_visitor_greeting"
-        }
-        res = await client.post("/api/v1/chat", json=chat_req)
-        assert res.status_code == 200
+        for greeting in ["Hello!", "yo", "sup", "hlo", "heya", "hola", "hiya"]:
+            chat_req = {
+                "message": greeting,
+                "visitor_id": "test_visitor_greeting"
+            }
+            res = await client.post("/api/v1/chat", json=chat_req)
+            assert res.status_code == 200
 
-        tokens = []
-        for line in res.text.split("\n"):
-            line = line.strip()
-            if line.startswith("data: "):
-                payload = json.loads(line[6:])
-                if payload.get("type") == "token":
-                    tokens.append(payload["content"])
+            tokens = []
+            for line in res.text.split("\n"):
+                line = line.strip()
+                if line.startswith("data: "):
+                    payload = json.loads(line[6:])
+                    if payload.get("type") == "token":
+                        tokens.append(payload["content"])
 
-        reply = "".join(tokens).lower()
-        assert "hello" in reply or "welcome" in reply or "acmecloud" in reply
+            reply = "".join(tokens).lower()
+            assert "hello" in reply or "welcome" in reply or "acmecloud" in reply, f"Failed greeting: {greeting}"
 
 
 @pytest.mark.asyncio

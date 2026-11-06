@@ -1,5 +1,6 @@
 import os
 from pathlib import Path
+from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
@@ -17,8 +18,33 @@ from app.logger import (
 from app.models import HealthResponse
 from app.routers.chat import router as chat_router, limiter
 from app.routers.ingest import router as ingest_router
-from app.services.database import db_service
+from app.services.database import db_service, fallback_db
 from app.services.llm import llm_service
+from app.services.scraper import process_faqs_into_chunks
+
+
+def auto_seed_fallback_if_empty():
+    if not fallback_db.documents:
+        try:
+            from scripts.seed_knowledge import SAAS_FAQS
+            faq_chunks = process_faqs_into_chunks(SAAS_FAQS)
+            for chunk in faq_chunks:
+                chunk["embedding"] = llm_service._mock_embedding(chunk["content"])
+            fallback_db.insert_document_chunks(faq_chunks)
+            logger.info(f"Auto-seeded in-memory fallback store with {len(faq_chunks)} core knowledge base chunks.")
+        except Exception as exc:
+            logger.warning(f"Startup fallback seeding notice: {exc}")
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    auto_seed_fallback_if_empty()
+    yield
+
+
+# Auto-seed immediately on import
+auto_seed_fallback_if_empty()
+
 
 # Initialize FastAPI application
 app = FastAPI(
@@ -27,7 +53,8 @@ app = FastAPI(
     description="Drop-in Website Support Widget with FastAPI Streaming Backend and Supabase pgvector RAG.",
     docs_url="/docs",
     redoc_url="/redoc",
-    openapi_url="/openapi.json"
+    openapi_url="/openapi.json",
+    lifespan=lifespan
 )
 
 # SlowAPI Rate Limiter State

@@ -16,3 +16,4 @@ services:
       - ./app:/app/app
       - ./frontend:/app/frontend
     restart: unless-stopped
+

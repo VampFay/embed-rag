@@ -40,3 +40,4 @@ Use these concise, high-conviction answers when the client asks technical questi
 ### 6. "How long will it take to deploy this for our actual website and documents?"
 > **Your Answer:**
 > *"Because I've already built this modular MVP, connecting your actual domain, sitemap, and FAQs takes 2 to 3 days. We can crawl your existing documentation using our ingestion pipeline, tweak the brand styling in `widget.css`, and deploy to Render, Railway, or AWS ECS in less than a week."*
+
