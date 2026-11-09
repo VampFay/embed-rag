@@ -1,3 +1,4 @@
+import asyncio
 import secrets
 from typing import Optional
 from fastapi import APIRouter, Header, HTTPException, status, Depends
@@ -40,15 +41,23 @@ async def ingest_knowledge(
     urls_processed = 0
     faqs_processed = 0
 
-    # 1. Process scraped URLs
+    # 1. Process scraped URLs concurrently with bounded concurrency
     if payload.urls:
-        for url in payload.urls:
-            url_str = str(url)
-            logger.info(f"Ingesting URL: {url_str}")
-            chunks = await process_url_into_chunks(url_str)
-            if chunks:
-                all_chunks.extend(chunks)
+        semaphore = asyncio.Semaphore(5)
+
+        async def fetch_single_url(target_url):
+            async with semaphore:
+                url_str = str(target_url)
+                logger.info(f"Ingesting URL: {url_str}")
+                return await process_url_into_chunks(url_str)
+
+        results = await asyncio.gather(*(fetch_single_url(u) for u in payload.urls), return_exceptions=True)
+        for res in results:
+            if isinstance(res, list) and res:
+                all_chunks.extend(res)
                 urls_processed += 1
+            elif isinstance(res, Exception):
+                logger.error(f"URL scraping task failed: {res}")
 
     # 2. Process structured FAQs
     if payload.faqs:

@@ -1,5 +1,6 @@
 import uuid
 import math
+import threading
 from datetime import datetime, timezone
 from typing import List, Dict, Any, Optional
 from uuid import UUID
@@ -16,8 +17,10 @@ class InMemoryDatabaseFallback:
     """
     In-memory vector & session fallback store used for local testing,
     pytest runs, or when live Supabase credentials have not yet been populated.
+    Thread-safe implementation with re-entrant lock.
     """
     def __init__(self):
+        self._lock = threading.RLock()
         self.sessions: Dict[str, Dict[str, Any]] = {}
         self.messages: List[Dict[str, Any]] = []
         self.documents: List[Dict[str, Any]] = []
@@ -25,30 +28,33 @@ class InMemoryDatabaseFallback:
         self.next_doc_id = 1
 
     def get_or_create_session(self, session_id: Optional[UUID] = None, visitor_id: Optional[str] = None) -> Dict[str, Any]:
-        sid_str = str(session_id) if session_id else str(uuid.uuid4())
-        if sid_str in self.sessions:
-            return self.sessions[sid_str]
-        
-        session_record = {
-            "id": sid_str,
-            "visitor_id": visitor_id,
-            "metadata": {},
-            "created_at": get_iso_now()
-        }
-        self.sessions[sid_str] = session_record
-        return session_record
+        with self._lock:
+            sid_str = str(session_id) if session_id else str(uuid.uuid4())
+            if sid_str in self.sessions:
+                return self.sessions[sid_str]
+            
+            session_record = {
+                "id": sid_str,
+                "visitor_id": visitor_id,
+                "metadata": {},
+                "created_at": get_iso_now()
+            }
+            self.sessions[sid_str] = session_record
+            return session_record
 
     def get_recent_messages(self, session_id: UUID, limit: int = 6) -> List[Dict[str, Any]]:
-        sid_str = str(session_id)
-        matching = [m for m in self.messages if m["session_id"] == sid_str]
-        matching.sort(key=lambda x: str(x["created_at"]))
-        return matching[-limit:]
+        with self._lock:
+            sid_str = str(session_id)
+            matching = [m for m in self.messages if m["session_id"] == sid_str]
+            matching.sort(key=lambda x: str(x["created_at"]))
+            return matching[-limit:]
 
     def get_all_session_messages(self, session_id: UUID) -> List[Dict[str, Any]]:
-        sid_str = str(session_id)
-        matching = [m for m in self.messages if m["session_id"] == sid_str]
-        matching.sort(key=lambda x: str(x["created_at"]))
-        return matching
+        with self._lock:
+            sid_str = str(session_id)
+            matching = [m for m in self.messages if m["session_id"] == sid_str]
+            matching.sort(key=lambda x: str(x["created_at"]))
+            return matching
 
     def save_message(
         self,
@@ -59,34 +65,36 @@ class InMemoryDatabaseFallback:
         tokens_used: int = 0,
         latency_ms: int = 0
     ) -> Dict[str, Any]:
-        msg = {
-            "id": self.next_message_id,
-            "session_id": str(session_id),
-            "role": role,
-            "content": content,
-            "sources": sources or [],
-            "tokens_used": tokens_used,
-            "latency_ms": latency_ms,
-            "created_at": get_iso_now()
-        }
-        self.next_message_id += 1
-        self.messages.append(msg)
-        return msg
-
-    def insert_document_chunks(self, chunks: List[Dict[str, Any]]) -> int:
-        for c in chunks:
-            doc = {
-                "id": self.next_doc_id,
-                "url": c.get("url", ""),
-                "title": c.get("title", ""),
-                "content": c.get("content", ""),
-                "metadata": c.get("metadata", {}),
-                "embedding": c.get("embedding", []),
+        with self._lock:
+            msg = {
+                "id": self.next_message_id,
+                "session_id": str(session_id),
+                "role": role,
+                "content": content,
+                "sources": sources or [],
+                "tokens_used": tokens_used,
+                "latency_ms": latency_ms,
                 "created_at": get_iso_now()
             }
-            self.next_doc_id += 1
-            self.documents.append(doc)
-        return len(chunks)
+            self.next_message_id += 1
+            self.messages.append(msg)
+            return msg
+
+    def insert_document_chunks(self, chunks: List[Dict[str, Any]]) -> int:
+        with self._lock:
+            for c in chunks:
+                doc = {
+                    "id": self.next_doc_id,
+                    "url": c.get("url", ""),
+                    "title": c.get("title", ""),
+                    "content": c.get("content", ""),
+                    "metadata": c.get("metadata", {}),
+                    "embedding": c.get("embedding", []),
+                    "created_at": get_iso_now()
+                }
+                self.next_doc_id += 1
+                self.documents.append(doc)
+            return len(chunks)
 
     def search_similar_chunks(
         self,
@@ -95,8 +103,10 @@ class InMemoryDatabaseFallback:
         count: int = 4,
         query_text: Optional[str] = None
     ) -> List[Dict[str, Any]]:
-        if not self.documents:
-            return []
+        with self._lock:
+            if not self.documents:
+                return []
+            docs_snapshot = list(self.documents)
 
         # Extract meaningful keywords for offline fallback matching
         query_words = set()
@@ -106,7 +116,7 @@ class InMemoryDatabaseFallback:
             query_words = {w for w in clean_q.split() if len(w) > 2 and w not in stop_words}
 
         scored = []
-        for doc in self.documents:
+        for doc in docs_snapshot:
             doc_emb = doc.get("embedding", [])
             sim = 0.0
             if doc_emb and query_embedding and len(doc_emb) == len(query_embedding):

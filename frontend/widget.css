@@ -247,6 +247,37 @@
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.05);
 }
 
+/* Scoped Typography & Resilient List Styling */
+.embedrag-bubble ul {
+  list-style-type: disc !important;
+  padding-left: 20px !important;
+  margin: 6px 0 !important;
+}
+
+.embedrag-bubble ol {
+  list-style-type: decimal !important;
+  padding-left: 20px !important;
+  margin: 6px 0 !important;
+}
+
+.embedrag-bubble li {
+  margin-bottom: 4px;
+  line-height: 1.45;
+}
+
+.embedrag-bubble strong {
+  font-weight: 700;
+}
+
+.embedrag-bubble a {
+  color: var(--embedrag-primary);
+  text-decoration: underline;
+}
+
+.embedrag-bubble a:hover {
+  color: var(--embedrag-primary-hover);
+}
+
 /* Typing cursor animation during streaming */
 .embedrag-typing-cursor::after {
   content: "▋";

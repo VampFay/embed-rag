@@ -78,3 +78,4 @@ async def stream_query(question: str):
 if __name__ == "__main__":
     query = sys.argv[1] if len(sys.argv) > 1 else "What are your pricing tiers?"
     asyncio.run(stream_query(query))
+

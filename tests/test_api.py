@@ -4,12 +4,16 @@ from httpx import AsyncClient, ASGITransport
 from app.main import app
 from app.config import settings
 from app.services.llm import llm_service
+from app.routers.chat import limiter
+
+# Disable rate limiting during automated test suite execution to prevent 429 in rapid CI runs
+limiter.enabled = False
 
 
 @pytest.mark.asyncio
 async def test_health_check():
     transport = ASGITransport(app=app)
-    async with AsyncClient(transport=transport, base_url="http://test") as client:
+    async with AsyncClient(transport=transport, base_url="http://test", timeout=30.0) as client:
         response = await client.get("/health")
         assert response.status_code == 200
         data = response.json()
@@ -21,7 +25,7 @@ async def test_health_check():
 @pytest.mark.asyncio
 async def test_static_files_and_landing_page():
     transport = ASGITransport(app=app)
-    async with AsyncClient(transport=transport, base_url="http://test") as client:
+    async with AsyncClient(transport=transport, base_url="http://test", timeout=30.0) as client:
         # 1. Landing page
         res_home = await client.get("/")
         assert res_home.status_code == 200
@@ -41,7 +45,7 @@ async def test_static_files_and_landing_page():
 @pytest.mark.asyncio
 async def test_ingest_unauthorized():
     transport = ASGITransport(app=app)
-    async with AsyncClient(transport=transport, base_url="http://test") as client:
+    async with AsyncClient(transport=transport, base_url="http://test", timeout=30.0) as client:
         # Missing header
         res1 = await client.post("/api/v1/ingest", json={"faqs": []})
         assert res1.status_code == 401
@@ -58,7 +62,7 @@ async def test_ingest_unauthorized():
 @pytest.mark.asyncio
 async def test_ingest_authorized():
     transport = ASGITransport(app=app)
-    async with AsyncClient(transport=transport, base_url="http://test") as client:
+    async with AsyncClient(transport=transport, base_url="http://test", timeout=30.0) as client:
         payload = {
             "faqs": [
                 {
@@ -84,7 +88,7 @@ async def test_ingest_authorized():
 @pytest.mark.asyncio
 async def test_chat_input_validation():
     transport = ASGITransport(app=app)
-    async with AsyncClient(transport=transport, base_url="http://test") as client:
+    async with AsyncClient(transport=transport, base_url="http://test", timeout=30.0) as client:
         # Empty string violates min_length=1
         res = await client.post("/api/v1/chat", json={"message": ""})
         assert res.status_code == 422
@@ -95,7 +99,7 @@ async def test_chat_input_validation():
 @pytest.mark.asyncio
 async def test_chat_stream_and_session_continuity():
     transport = ASGITransport(app=app)
-    async with AsyncClient(transport=transport, base_url="http://test") as client:
+    async with AsyncClient(transport=transport, base_url="http://test", timeout=30.0) as client:
         chat_req = {
             "message": "What are your pricing tiers?",
             "visitor_id": "test_visitor_001"
@@ -141,7 +145,7 @@ async def test_chat_stream_and_session_continuity():
 @pytest.mark.asyncio
 async def test_guardrail_fallback_on_unrelated_query():
     transport = ASGITransport(app=app)
-    async with AsyncClient(transport=transport, base_url="http://test") as client:
+    async with AsyncClient(transport=transport, base_url="http://test", timeout=30.0) as client:
         chat_req = {
             "message": "How do I bake sourdough bread with yeast?",
             "visitor_id": "test_visitor_guardrail"
@@ -164,7 +168,7 @@ async def test_guardrail_fallback_on_unrelated_query():
 @pytest.mark.asyncio
 async def test_friendly_greeting_handling():
     transport = ASGITransport(app=app)
-    async with AsyncClient(transport=transport, base_url="http://test") as client:
+    async with AsyncClient(transport=transport, base_url="http://test", timeout=30.0) as client:
         for greeting in ["Hello!", "yo", "sup", "hlo", "heya", "hola", "hiya"]:
             chat_req = {
                 "message": greeting,
@@ -192,3 +196,105 @@ async def test_batch_embedding_generation():
     assert len(embeddings) == 2
     assert len(embeddings[0]) == 1536
     assert len(embeddings[1]) == 1536
+
+
+@pytest.mark.asyncio
+async def test_openapi_and_docs_endpoints():
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test", timeout=30.0) as client:
+        # Swagger UI
+        res_docs = await client.get("/docs")
+        assert res_docs.status_code == 200
+        assert "swagger-ui" in res_docs.text
+
+        # ReDoc
+        res_redoc = await client.get("/redoc")
+        assert res_redoc.status_code == 200
+        assert "redoc" in res_redoc.text
+
+        # OpenAPI JSON Spec
+        res_spec = await client.get("/openapi.json")
+        assert res_spec.status_code == 200
+        schema = res_spec.json()
+        assert schema["info"]["title"] == "EmbedRAG API"
+        assert "/api/v1/chat" in schema["paths"]
+        assert "/api/v1/ingest" in schema["paths"]
+        assert "/health" in schema["paths"]
+
+
+@pytest.mark.asyncio
+async def test_ingest_empty_payload():
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test", timeout=30.0) as client:
+        res = await client.post(
+            "/api/v1/ingest",
+            headers={"X-API-Key": settings.ADMIN_API_KEY},
+            json={"urls": [], "faqs": []}
+        )
+        assert res.status_code == 200
+        data = res.json()
+        assert data["status"] == "no_content"
+        assert data["chunks_indexed"] == 0
+
+
+@pytest.mark.asyncio
+async def test_ingest_with_mocked_urls(monkeypatch):
+    from app.routers import ingest
+
+    async def mock_process_url(url: str):
+        return [
+            {
+                "url": url,
+                "title": "Mocked Docs Page",
+                "content": f"Documentation content for {url}",
+                "metadata": {"source": "web_scrape", "chunk_index": 0}
+            }
+        ]
+
+    monkeypatch.setattr(ingest, "process_url_into_chunks", mock_process_url)
+
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test", timeout=30.0) as client:
+        payload = {
+            "urls": [
+                "https://example.com/docs/page-one",
+                "https://example.com/docs/page-two"
+            ],
+            "faqs": []
+        }
+        res = await client.post(
+            "/api/v1/ingest",
+            headers={"X-API-Key": settings.ADMIN_API_KEY},
+            json=payload
+        )
+        assert res.status_code == 200
+        data = res.json()
+        assert data["status"] == "success"
+        assert data["urls_processed"] == 2
+        assert data["chunks_indexed"] >= 2
+
+
+@pytest.mark.asyncio
+async def test_concurrent_chat_sessions():
+    import asyncio
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test", timeout=30.0) as client:
+        async def send_concurrent_query(q_text, idx):
+            req = {
+                "message": q_text,
+                "visitor_id": f"visitor_concurrent_{idx}"
+            }
+            return await client.post("/api/v1/chat", json=req)
+
+        queries = [
+            ("What are your pricing tiers?", 1),
+            ("What is your refund policy?", 2),
+            ("What are the API rate limits?", 3),
+            ("Hello there!", 4),
+            ("How do I contact sales?", 5),
+        ]
+        responses = await asyncio.gather(*(send_concurrent_query(q, i) for q, i in queries))
+        for res in responses:
+            assert res.status_code == 200
+            assert "text/event-stream" in res.headers.get("content-type", "")
+

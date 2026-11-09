@@ -1,5 +1,5 @@
 import re
-from typing import List, Dict, Any, Optional
+from typing import List, Dict, Any
 import httpx
 from bs4 import BeautifulSoup
 import tiktoken
