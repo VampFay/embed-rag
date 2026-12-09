@@ -1,12 +1,16 @@
-import uuid
 import math
 import threading
+import uuid
 from datetime import datetime, timezone
-from typing import List, Dict, Any, Optional
+from typing import Any
 from uuid import UUID
-from supabase import create_client, Client
+
+import httpx
+from postgrest import APIError as PostgrestAPIError
+
 from app.config import settings
 from app.logger import logger
+from supabase import Client, SupabaseException, create_client
 
 
 def get_iso_now() -> str:
@@ -21,13 +25,13 @@ class InMemoryDatabaseFallback:
     """
     def __init__(self):
         self._lock = threading.RLock()
-        self.sessions: Dict[str, Dict[str, Any]] = {}
-        self.messages: List[Dict[str, Any]] = []
-        self.documents: List[Dict[str, Any]] = []
+        self.sessions: dict[str, dict[str, Any]] = {}
+        self.messages: list[dict[str, Any]] = []
+        self.documents: list[dict[str, Any]] = []
         self.next_message_id = 1
         self.next_doc_id = 1
 
-    def get_or_create_session(self, session_id: Optional[UUID] = None, visitor_id: Optional[str] = None) -> Dict[str, Any]:
+    def get_or_create_session(self, session_id: UUID | None = None, visitor_id: str | None = None) -> dict[str, Any]:
         with self._lock:
             sid_str = str(session_id) if session_id else str(uuid.uuid4())
             if sid_str in self.sessions:
@@ -42,14 +46,14 @@ class InMemoryDatabaseFallback:
             self.sessions[sid_str] = session_record
             return session_record
 
-    def get_recent_messages(self, session_id: UUID, limit: int = 6) -> List[Dict[str, Any]]:
+    def get_recent_messages(self, session_id: UUID, limit: int = 6) -> list[dict[str, Any]]:
         with self._lock:
             sid_str = str(session_id)
             matching = [m for m in self.messages if m["session_id"] == sid_str]
             matching.sort(key=lambda x: str(x["created_at"]))
             return matching[-limit:]
 
-    def get_all_session_messages(self, session_id: UUID) -> List[Dict[str, Any]]:
+    def get_all_session_messages(self, session_id: UUID) -> list[dict[str, Any]]:
         with self._lock:
             sid_str = str(session_id)
             matching = [m for m in self.messages if m["session_id"] == sid_str]
@@ -61,10 +65,10 @@ class InMemoryDatabaseFallback:
         session_id: UUID,
         role: str,
         content: str,
-        sources: Optional[List[Dict[str, Any]]] = None,
+        sources: list[dict[str, Any]] | None = None,
         tokens_used: int = 0,
         latency_ms: int = 0
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         with self._lock:
             msg = {
                 "id": self.next_message_id,
@@ -80,7 +84,7 @@ class InMemoryDatabaseFallback:
             self.messages.append(msg)
             return msg
 
-    def insert_document_chunks(self, chunks: List[Dict[str, Any]]) -> int:
+    def insert_document_chunks(self, chunks: list[dict[str, Any]]) -> int:
         with self._lock:
             for c in chunks:
                 doc = {
@@ -98,11 +102,11 @@ class InMemoryDatabaseFallback:
 
     def search_similar_chunks(
         self,
-        query_embedding: List[float],
+        query_embedding: list[float],
         threshold: float = 0.35,
         count: int = 4,
-        query_text: Optional[str] = None
-    ) -> List[Dict[str, Any]]:
+        query_text: str | None = None
+    ) -> list[dict[str, Any]]:
         with self._lock:
             if not self.documents:
                 return []
@@ -156,7 +160,7 @@ fallback_db = InMemoryDatabaseFallback()
 
 class DatabaseService:
     def __init__(self):
-        self._supabase: Optional[Client] = None
+        self._supabase: Client | None = None
         self._init_client()
 
     def _init_client(self):
@@ -167,7 +171,7 @@ class DatabaseService:
                     supabase_key=settings.SUPABASE_SERVICE_ROLE_KEY
                 )
                 logger.info(f"Supabase client initialized successfully ({settings.SUPABASE_URL})")
-            except Exception as exc:
+            except (SupabaseException, PostgrestAPIError, httpx.HTTPError, OSError, RuntimeError, ValueError, TypeError, KeyError) as exc:
                 logger.warning(f"Failed to initialize Supabase client, using fallback: {exc}")
                 self._supabase = None
         else:
@@ -179,9 +183,9 @@ class DatabaseService:
 
     async def get_or_create_session(
         self,
-        session_id: Optional[UUID] = None,
-        visitor_id: Optional[str] = None
-    ) -> Dict[str, Any]:
+        session_id: UUID | None = None,
+        visitor_id: str | None = None
+    ) -> dict[str, Any]:
         if not self._supabase:
             return fallback_db.get_or_create_session(session_id, visitor_id)
 
@@ -199,11 +203,11 @@ class DatabaseService:
             }
             res = self._supabase.table("chat_sessions").insert(new_session).execute()
             return res.data[0] if res.data else new_session
-        except Exception as exc:
+        except (SupabaseException, PostgrestAPIError, httpx.HTTPError, OSError, RuntimeError, ValueError, TypeError, KeyError) as exc:
             logger.error(f"Supabase get_or_create_session failed: {exc}. Falling back to in-memory store.")
             return fallback_db.get_or_create_session(session_id, visitor_id)
 
-    async def get_recent_messages(self, session_id: UUID, limit: int = 6) -> List[Dict[str, Any]]:
+    async def get_recent_messages(self, session_id: UUID, limit: int = 6) -> list[dict[str, Any]]:
         if not self._supabase:
             return fallback_db.get_recent_messages(session_id, limit)
 
@@ -217,11 +221,11 @@ class DatabaseService:
                 .execute()
             )
             return list(reversed(res.data or []))
-        except Exception as exc:
+        except (SupabaseException, PostgrestAPIError, httpx.HTTPError, OSError, RuntimeError, ValueError, TypeError, KeyError) as exc:
             logger.error(f"Supabase get_recent_messages failed: {exc}. Falling back to in-memory store.")
             return fallback_db.get_recent_messages(session_id, limit)
 
-    async def get_all_session_messages(self, session_id: UUID) -> List[Dict[str, Any]]:
+    async def get_all_session_messages(self, session_id: UUID) -> list[dict[str, Any]]:
         if not self._supabase:
             return fallback_db.get_all_session_messages(session_id)
 
@@ -234,7 +238,7 @@ class DatabaseService:
                 .execute()
             )
             return res.data or []
-        except Exception as exc:
+        except (SupabaseException, PostgrestAPIError, httpx.HTTPError, OSError, RuntimeError, ValueError, TypeError, KeyError) as exc:
             logger.error(f"Supabase get_all_session_messages failed: {exc}")
             return fallback_db.get_all_session_messages(session_id)
 
@@ -243,10 +247,10 @@ class DatabaseService:
         session_id: UUID,
         role: str,
         content: str,
-        sources: Optional[List[Dict[str, Any]]] = None,
+        sources: list[dict[str, Any]] | None = None,
         tokens_used: int = 0,
         latency_ms: int = 0
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         if not self._supabase:
             return fallback_db.save_message(session_id, role, content, sources, tokens_used, latency_ms)
 
@@ -261,11 +265,11 @@ class DatabaseService:
             }
             res = self._supabase.table("chat_messages").insert(record).execute()
             return res.data[0] if res.data else record
-        except Exception as exc:
+        except (SupabaseException, PostgrestAPIError, httpx.HTTPError, OSError, RuntimeError, ValueError, TypeError, KeyError) as exc:
             logger.error(f"Supabase save_message failed: {exc}. Saving to fallback store.")
             return fallback_db.save_message(session_id, role, content, sources, tokens_used, latency_ms)
 
-    async def insert_document_chunks(self, chunks: List[Dict[str, Any]]) -> int:
+    async def insert_document_chunks(self, chunks: list[dict[str, Any]]) -> int:
         if not chunks:
             return 0
 
@@ -280,17 +284,17 @@ class DatabaseService:
                 res = self._supabase.table("documents").insert(batch).execute()
                 total_inserted += len(res.data or batch)
             return total_inserted
-        except Exception as exc:
+        except (SupabaseException, PostgrestAPIError, httpx.HTTPError, OSError, RuntimeError, ValueError, TypeError, KeyError) as exc:
             logger.error(f"Supabase insert_document_chunks failed: {exc}. Saving to fallback store.")
             return fallback_db.insert_document_chunks(chunks)
 
     async def search_similar_chunks(
         self,
-        query_embedding: List[float],
+        query_embedding: list[float],
         threshold: float = 0.35,
         count: int = 4,
-        query_text: Optional[str] = None
-    ) -> List[Dict[str, Any]]:
+        query_text: str | None = None
+    ) -> list[dict[str, Any]]:
         if not self._supabase:
             return fallback_db.search_similar_chunks(query_embedding, threshold, count, query_text=query_text)
 
@@ -302,7 +306,7 @@ class DatabaseService:
             }
             res = self._supabase.rpc("match_documents", params).execute()
             return res.data or []
-        except Exception as exc:
+        except (SupabaseException, PostgrestAPIError, httpx.HTTPError, OSError, RuntimeError, ValueError, TypeError, KeyError) as exc:
             logger.error(f"Supabase match_documents RPC failed: {exc}. Using fallback search.")
             return fallback_db.search_similar_chunks(query_embedding, threshold, count, query_text=query_text)
 

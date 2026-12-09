@@ -1,11 +1,12 @@
 import logging
 import sys
-import uuid
 import time
-from typing import Callable
+import uuid
+from collections.abc import Callable
+
 from fastapi import Request, Response, status
-from fastapi.responses import JSONResponse
 from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
 from starlette.middleware.base import BaseHTTPMiddleware
 
 
@@ -51,10 +52,10 @@ class RequestIDMiddleware(BaseHTTPMiddleware):
                     extra={"request_id": req_id}
                 )
             return response
-        except Exception as exc:
+        except Exception:
             duration_ms = round((time.perf_counter() - start_time) * 1000, 2)
             logger.exception(
-                f"Unhandled error processing {request.method} {request.url.path} ({duration_ms}ms): {str(exc)}",
+                f"Unhandled error processing {request.method} {request.url.path} ({duration_ms}ms)",
                 extra={"request_id": req_id}
             )
             return JSONResponse(

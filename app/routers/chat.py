@@ -1,16 +1,24 @@
+import asyncio
 import json
 import time
-import asyncio
+from collections.abc import AsyncGenerator
+from typing import Any
 from uuid import UUID
-from typing import AsyncGenerator, Dict, Any, List
+
+import httpx
 from fastapi import APIRouter, Request
 from fastapi.responses import StreamingResponse
+from openai import OpenAIError
 from slowapi import Limiter
 from slowapi.util import get_remote_address
 
-from app.config import settings
 from app.logger import logger
-from app.models import ChatRequest, SessionHistoryResponse, MessageResponse, SourceCitation
+from app.models import (
+    ChatRequest,
+    MessageResponse,
+    SessionHistoryResponse,
+    SourceCitation,
+)
 from app.services.database import db_service
 from app.services.llm import llm_service
 
@@ -18,7 +26,7 @@ router = APIRouter(prefix="/api/v1", tags=["Chat & Streaming Sessions"])
 limiter = Limiter(key_func=get_remote_address)
 
 
-def deduplicate_sources(chunks: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+def deduplicate_sources(chunks: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Deduplicates matched chunks by URL preserving the highest similarity score."""
     seen_urls = set()
     sources = []
@@ -119,7 +127,7 @@ async def chat_event_generator(
     except asyncio.CancelledError:
         logger.info("Client disconnected during SSE stream")
         raise
-    except Exception as exc:
+    except (OpenAIError, httpx.HTTPError, RuntimeError, ValueError, TypeError, KeyError, OSError) as exc:
         logger.exception(f"Unexpected streaming exception: {exc}")
         err_payload = {
             "type": "error",

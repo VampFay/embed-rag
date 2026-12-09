@@ -1,10 +1,11 @@
 # EmbedRAG — Production-Ready Website AI Chatbot MVP
 
-[![Status](https://img.shields.io/badge/Status-Private%20%26%20Proprietary-red.svg)](#)
+[![CI Test Suite](https://github.com/VampFay/embed-rag/actions/workflows/ci.yml/badge.svg)](https://github.com/VampFay/embed-rag/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.119+-009688?style=flat&logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com)
 [![Supabase](https://img.shields.io/badge/Supabase-pgvector-3ECF8E?style=flat&logo=supabase&logoColor=white)](https://supabase.com)
 [![OpenAI](https://img.shields.io/badge/OpenAI-gpt--4o--mini-412991?style=flat&logo=openai&logoColor=white)](https://openai.com)
-[![Tests](https://img.shields.io/badge/Tests-13%2F13%20Passing-brightgreen.svg)](#)
+[![Tests](https://img.shields.io/badge/Tests-14%2F14%20Passing-brightgreen.svg)](#automated-testing)
 
 A drop-in website support widget with a **FastAPI real-time streaming backend (SSE)**, **Supabase `pgvector` HNSW semantic retrieval**, and **exact token cost & latency telemetry**.
 
@@ -23,6 +24,13 @@ Engineered as a client-ready, enterprise-grade RAG solution designed to replace 
 ---
 
 ## 🏗️ Architecture & Data Flow
+
+```mermaid
+flowchart LR
+    A[Embeddable Widget] --> B[FastAPI SSE Stream]
+    B --> C[Supabase pgvector HNSW Retrieval]
+    C --> D[LLM Response + Token/Latency Telemetry]
+```
 
 ```mermaid
 sequenceDiagram
@@ -59,8 +67,10 @@ sequenceDiagram
 
 ```text
 EmbedRAG/
+├── LICENSE                     # MIT License
+├── SECURITY.md                 # Security policy, sanitization & SSRF boundaries
 ├── SPEC.md                     # Master architecture context & API specifications
-├── INTERVIEW_PREP.md           # Technical interview guide & architectural justifications
+├── pyproject.toml              # Ruff Python 3.10 target configuration
 ├── Makefile                    # Developer shortcut commands (run, test, seed, docker)
 ├── requirements.txt            # Locked Python dependencies
 ├── pytest.ini                  # Pytest configuration
@@ -89,7 +99,7 @@ EmbedRAG/
 │   ├── seed_knowledge.py       # Knowledge base seeding script (10 SaaS FAQs + docs)
 │   └── test_chat_stream.py     # Terminal real-time SSE stream tester
 └── tests/
-    └── test_api.py             # Automated test suite (13 tests verifying all core paths)
+    └── test_api.py             # Automated test suite (14 tests verifying all core paths)
 ```
 
 ---
@@ -136,7 +146,7 @@ PORT=8000
 ### 3. Deploy Supabase pgvector Schema (For Production)
 
 1. Open your **Supabase Dashboard** -> **SQL Editor**.
-2. Run the script in [`supabase/schema.sql`](file:///supabase/schema.sql).
+2. Run the script in [`supabase/schema.sql`](supabase/schema.sql).
 3. This creates:
    - The `vector` PostgreSQL extension.
    - `documents` table with HNSW index (`vector_cosine_ops`).
@@ -176,19 +186,20 @@ make test
 
 ```text
 tests/test_api.py::test_health_check PASSED                              [  7%]
-tests/test_api.py::test_static_files_and_landing_page PASSED             [ 15%]
-tests/test_api.py::test_ingest_unauthorized PASSED                       [ 23%]
-tests/test_api.py::test_ingest_authorized PASSED                         [ 30%]
-tests/test_api.py::test_chat_input_validation PASSED                     [ 38%]
-tests/test_api.py::test_chat_stream_and_session_continuity PASSED        [ 46%]
-tests/test_api.py::test_guardrail_fallback_on_unrelated_query PASSED     [ 53%]
-tests/test_api.py::test_friendly_greeting_handling PASSED                [ 61%]
-tests/test_api.py::test_batch_embedding_generation PASSED                [ 69%]
-tests/test_api.py::test_openapi_and_docs_endpoints PASSED                [ 76%]
-tests/test_api.py::test_ingest_empty_payload PASSED                      [ 84%]
-tests/test_api.py::test_ingest_with_mocked_urls PASSED                   [ 92%]
-tests/test_api.py::test_concurrent_chat_sessions PASSED                  [100%]
-============================== 13 passed in 6.90s ==============================
+tests/test_api.py::test_static_files_and_landing_page PASSED             [ 14%]
+tests/test_api.py::test_ingest_unauthorized PASSED                       [ 21%]
+tests/test_api.py::test_ingest_authorized PASSED                         [ 28%]
+tests/test_api.py::test_chat_input_validation PASSED                     [ 35%]
+tests/test_api.py::test_chat_stream_and_session_continuity PASSED        [ 42%]
+tests/test_api.py::test_guardrail_fallback_on_unrelated_query PASSED     [ 50%]
+tests/test_api.py::test_friendly_greeting_handling PASSED                [ 57%]
+tests/test_api.py::test_batch_embedding_generation PASSED                [ 64%]
+tests/test_api.py::test_openapi_and_docs_endpoints PASSED                [ 71%]
+tests/test_api.py::test_ingest_empty_payload PASSED                      [ 78%]
+tests/test_api.py::test_ingest_with_mocked_urls PASSED                   [ 85%]
+tests/test_api.py::test_concurrent_chat_sessions PASSED                  [ 92%]
+tests/test_api.py::test_database_invalid_supabase_url_falls_back PASSED  [100%]
+============================== 14 passed in 8.20s ==============================
 ```
 
 ---
@@ -276,8 +287,8 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=5s --retries=3 \
 
 ---
 
-## 🔒 Ownership & Confidentiality
+## 📄 License
 
-**Proprietary & Confidential.** All rights reserved.
+This project is licensed under the [MIT License](LICENSE) (`Copyright (c) 2026 Fayaz Saju`).
 
-This repository, codebase, and associated architectural documentation are private intellectual property. Unauthorized copying, distribution, reproduction, public hosting, or modification of this software via any medium is strictly prohibited without prior written permission.
+For vulnerability reporting and security documentation, see [`SECURITY.md`](SECURITY.md).

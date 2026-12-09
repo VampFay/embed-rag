@@ -1,11 +1,13 @@
-import hashlib
-import json
 import asyncio
-from typing import List, Dict, Any, AsyncGenerator, Optional
-from openai import AsyncOpenAI
+import hashlib
+from collections.abc import AsyncGenerator
+from typing import Any
+
+import httpx
+from openai import AsyncOpenAI, OpenAIError
+
 from app.config import settings
 from app.logger import logger
-
 
 SYSTEM_PROMPT_TEMPLATE = """You are AcmeCloud AI's official website assistant. Your mission is to provide accurate, concise, and helpful answers to visitors based strictly on the retrieved knowledge base below.
 
@@ -27,7 +29,7 @@ CRITICAL OPERATIONAL RULES:
 
 class LLMService:
     def __init__(self):
-        self._client: Optional[AsyncOpenAI] = None
+        self._client: AsyncOpenAI | None = None
         self._init_client()
 
     def _init_client(self):
@@ -35,7 +37,7 @@ class LLMService:
             try:
                 self._client = AsyncOpenAI(api_key=settings.OPENAI_API_KEY)
                 logger.info(f"OpenAI async client initialized ({settings.CHAT_MODEL})")
-            except Exception as exc:
+            except (OpenAIError, httpx.HTTPError, ValueError, TypeError, RuntimeError, OSError) as exc:
                 logger.warning(f"Failed to initialize OpenAI client: {exc}")
                 self._client = None
         else:
@@ -45,7 +47,7 @@ class LLMService:
     def is_connected(self) -> bool:
         return self._client is not None
 
-    def _mock_embedding(self, text: str) -> List[float]:
+    def _mock_embedding(self, text: str) -> list[float]:
         """Deterministic 1536-dim pseudo-vector for local development and offline testing."""
         seed = int(hashlib.sha256(text.encode("utf-8")).hexdigest(), 16)
         vec = []
@@ -57,7 +59,7 @@ class LLMService:
             vec = [round(x / norm, 6) for x in vec]
         return vec
 
-    async def generate_embedding(self, text: str) -> List[float]:
+    async def generate_embedding(self, text: str) -> list[float]:
         """Generates a 1536-dimensional vector embedding for the input text."""
         cleaned = text.strip().replace("\n", " ")[:8000]
         if not cleaned:
@@ -70,17 +72,17 @@ class LLMService:
                     model=settings.EMBEDDING_MODEL
                 )
                 return response.data[0].embedding
-            except Exception as exc:
+            except (OpenAIError, httpx.HTTPError, ValueError, TypeError, RuntimeError, OSError) as exc:
                 logger.error(f"OpenAI embeddings call failed: {exc}. Generating deterministic mock embedding.")
 
         return self._mock_embedding(cleaned)
 
-    async def generate_embeddings_batch(self, texts: List[str], batch_size: int = 50) -> List[List[float]]:
+    async def generate_embeddings_batch(self, texts: list[str], batch_size: int = 50) -> list[list[float]]:
         """Generates embeddings in batches for high-speed indexing."""
         if not texts:
             return []
 
-        all_embeddings: List[List[float]] = []
+        all_embeddings: list[list[float]] = []
 
         if self._client:
             for i in range(0, len(texts), batch_size):
@@ -92,7 +94,7 @@ class LLMService:
                     )
                     sorted_data = sorted(res.data, key=lambda x: x.index)
                     all_embeddings.extend([item.embedding for item in sorted_data])
-                except Exception as exc:
+                except (OpenAIError, httpx.HTTPError, ValueError, TypeError, RuntimeError, OSError) as exc:
                     logger.error(f"Batch embedding failed: {exc}. Using deterministic fallbacks.")
                     all_embeddings.extend([self._mock_embedding(t) for t in batch])
             return all_embeddings
@@ -102,9 +104,9 @@ class LLMService:
     async def stream_rag_response(
         self,
         query: str,
-        context_chunks: List[Dict[str, Any]],
-        chat_history: List[Dict[str, Any]]
-    ) -> AsyncGenerator[Dict[str, Any], None]:
+        context_chunks: list[dict[str, Any]],
+        chat_history: list[dict[str, Any]]
+    ) -> AsyncGenerator[dict[str, Any], None]:
         """
         Asynchronously streams RAG completion tokens.
         Yields:
@@ -176,7 +178,7 @@ class LLMService:
                     "completion_tokens": completion_tokens
                 }
                 return
-            except Exception as exc:
+            except (OpenAIError, httpx.HTTPError, ValueError, TypeError, RuntimeError, OSError) as exc:
                 logger.error(f"OpenAI chat completion error: {exc}")
                 if tokens_emitted:
                     # If we already yielded tokens, yield error notice and finish

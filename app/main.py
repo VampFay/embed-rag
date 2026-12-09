@@ -1,21 +1,23 @@
-from pathlib import Path
 from contextlib import asynccontextmanager
+from pathlib import Path
+
 from fastapi import FastAPI
-from fastapi.middleware.cors import CORSMiddleware
-from fastapi.staticfiles import StaticFiles
-from fastapi.responses import FileResponse, JSONResponse
 from fastapi.exceptions import RequestValidationError
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
 from slowapi.errors import RateLimitExceeded
 
 from app.config import settings
 from app.logger import (
-    logger,
     RequestIDMiddleware,
+    logger,
+    rate_limit_exception_handler,
     validation_exception_handler,
-    rate_limit_exception_handler
 )
 from app.models import HealthResponse
-from app.routers.chat import router as chat_router, limiter
+from app.routers.chat import limiter
+from app.routers.chat import router as chat_router
 from app.routers.ingest import router as ingest_router
 from app.services.database import db_service, fallback_db
 from app.services.llm import llm_service
@@ -31,7 +33,7 @@ def auto_seed_fallback_if_empty():
                 chunk["embedding"] = llm_service._mock_embedding(chunk["content"])
             fallback_db.insert_document_chunks(faq_chunks)
             logger.info(f"Auto-seeded in-memory fallback store with {len(faq_chunks)} core knowledge base chunks.")
-        except Exception as exc:
+        except (ImportError, RuntimeError, ValueError, TypeError, KeyError, OSError) as exc:
             logger.warning(f"Startup fallback seeding notice: {exc}")
 
 
@@ -65,7 +67,7 @@ app.add_exception_handler(RequestValidationError, validation_exception_handler)
 app.add_middleware(RequestIDMiddleware)
 
 # Standard compliant CORS handling (disallow allow_credentials with wildcard '*')
-allow_creds = False if settings.cors_origins == ["*"] else True
+allow_creds = settings.cors_origins != ["*"]
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origins,

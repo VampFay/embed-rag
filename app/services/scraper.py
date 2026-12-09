@@ -1,15 +1,17 @@
 import re
-from typing import List, Dict, Any
+from typing import Any
+
 import httpx
-from bs4 import BeautifulSoup
 import tiktoken
+from bs4 import BeautifulSoup
+
 from app.logger import logger
 
 
 def get_token_encoder(model_name: str = "text-embedding-3-small"):
     try:
         return tiktoken.encoding_for_model(model_name)
-    except Exception:
+    except (KeyError, ValueError, OSError, RuntimeError):
         return tiktoken.get_encoding("cl100k_base")
 
 
@@ -18,7 +20,7 @@ def chunk_text_by_tokens(
     max_tokens: int = 500,
     overlap_tokens: int = 50,
     model_name: str = "text-embedding-3-small"
-) -> List[str]:
+) -> list[str]:
     """Splits a body of text into sliding token windows using tiktoken."""
     cleaned = re.sub(r"\s+", " ", text).strip()
     if not cleaned:
@@ -46,7 +48,7 @@ def chunk_text_by_tokens(
             start += step
 
         return chunks
-    except Exception as exc:
+    except (KeyError, ValueError, TypeError, UnicodeDecodeError, OSError, RuntimeError) as exc:
         logger.debug(f"Tiktoken chunking unavailable, using word chunking: {exc}")
         # Word-based fallback (~4 chars/token approximation)
         words = cleaned.split(" ")
@@ -62,7 +64,7 @@ def chunk_text_by_tokens(
         return chunks
 
 
-async def fetch_and_clean_url(url: str, timeout_seconds: float = 12.0) -> Dict[str, Any]:
+async def fetch_and_clean_url(url: str, timeout_seconds: float = 12.0) -> dict[str, Any]:
     """
     Fetches an external web page, removes boilerplate elements (scripts, styles, nav, footer),
     and returns the page title, cleaned text, and metadata.
@@ -111,7 +113,7 @@ async def process_url_into_chunks(
     url: str,
     max_tokens: int = 500,
     overlap_tokens: int = 50
-) -> List[Dict[str, Any]]:
+) -> list[dict[str, Any]]:
     """Crawls a single URL and returns structured document chunks with metadata."""
     try:
         page_data = await fetch_and_clean_url(url)
@@ -135,12 +137,12 @@ async def process_url_into_chunks(
                 }
             })
         return structured_chunks
-    except Exception as exc:
+    except (httpx.HTTPError, ValueError, TypeError, UnicodeDecodeError, OSError, RuntimeError) as exc:
         logger.error(f"Failed to scrape and chunk {url}: {exc}")
         return []
 
 
-def process_faqs_into_chunks(faqs: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+def process_faqs_into_chunks(faqs: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Converts structured FAQ items into searchable document chunks with citations."""
     structured_chunks = []
     for faq in faqs:
