@@ -1,18 +1,19 @@
 import asyncio
 import secrets
-from typing import Optional
-from fastapi import APIRouter, Header, HTTPException, status, Depends
+
+from fastapi import APIRouter, Depends, Header, HTTPException, status
+
 from app.config import settings
 from app.logger import logger
 from app.models import IngestRequest, IngestResponse
-from app.services.scraper import process_url_into_chunks, process_faqs_into_chunks
-from app.services.llm import llm_service
 from app.services.database import db_service
+from app.services.llm import llm_service
+from app.services.scraper import process_faqs_into_chunks, process_url_into_chunks
 
 router = APIRouter(prefix="/api/v1", tags=["Ingestion & Knowledge Base"])
 
 
-def verify_admin_key(x_api_key: Optional[str] = Header(None, alias="X-API-Key")) -> str:
+def verify_admin_key(x_api_key: str | None = Header(None, alias="X-API-Key")) -> str:
     """Verifies the X-API-Key header using constant-time comparison."""
     if not x_api_key:
         raise HTTPException(

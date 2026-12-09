@@ -1,10 +1,13 @@
 import json
+
 import pytest
-from httpx import AsyncClient, ASGITransport
-from app.main import app
+from httpx import ASGITransport, AsyncClient
+
 from app.config import settings
-from app.services.llm import llm_service
+from app.main import app
 from app.routers.chat import limiter
+from app.services.database import DatabaseService
+from app.services.llm import llm_service
 
 # Disable rate limiting during automated test suite execution to prevent 429 in rapid CI runs
 limiter.enabled = False
@@ -298,3 +301,9 @@ async def test_concurrent_chat_sessions():
             assert res.status_code == 200
             assert "text/event-stream" in res.headers.get("content-type", "")
 
+
+def test_database_invalid_supabase_url_falls_back(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(settings, "SUPABASE_URL", "not-a-valid-url")
+    monkeypatch.setattr(settings, "SUPABASE_SERVICE_ROLE_KEY", "test-non-placeholder-key")
+    service = DatabaseService()
+    assert not service.is_connected

@@ -6,10 +6,12 @@ Usage:
     python -m scripts.test_chat_stream "What are your pricing tiers?"
 """
 
-import sys
-import json
-import httpx
 import asyncio
+import json
+import logging
+import sys
+
+import httpx
 
 API_BASE = "http://127.0.0.1:8000"
 
@@ -33,8 +35,10 @@ async def stream_query(question: str):
     }
 
     try:
-        async with httpx.AsyncClient(timeout=30.0) as client:
-            async with client.stream("POST", f"{API_BASE}/api/v1/chat", json=payload) as response:
+        async with (
+            httpx.AsyncClient(timeout=30.0) as client,
+            client.stream("POST", f"{API_BASE}/api/v1/chat", json=payload) as response,
+        ):
                 if response.status_code != 200:
                     print(f"\nError: Server returned HTTP {response.status_code}")
                     return
@@ -51,8 +55,8 @@ async def stream_query(question: str):
                                 print(event["content"], end="", flush=True)
                             elif event.get("type") == "meta":
                                 meta_data = event
-                        except Exception:
-                            pass
+                        except (json.JSONDecodeError, KeyError, TypeError, ValueError) as exc:
+                            logging.getLogger(__name__).debug("Ignored malformed SSE line: %s", exc)
 
                 print("\n")
 
@@ -70,7 +74,7 @@ async def stream_query(question: str):
                         print(f"{DIM}No sources cited (out-of-scope fallback / greeting){RESET}")
                     print(f"{GREEN}---------------------------------------------------{RESET}\n")
 
-    except Exception as exc:
+    except (httpx.HTTPError, OSError, RuntimeError, ValueError) as exc:
         print(f"\nConnection error: {exc}")
         print(f"{DIM}Make sure the server is running on {API_BASE} (run 'make run'){RESET}\n")
 

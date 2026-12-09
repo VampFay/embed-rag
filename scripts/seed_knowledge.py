@@ -1,13 +1,18 @@
 import asyncio
-import sys
-from typing import List, Dict, Any
+from typing import Any
+
+import httpx
 
 from app.logger import logger
-from app.services.scraper import process_url_into_chunks, process_faqs_into_chunks, chunk_text_by_tokens
-from app.services.llm import llm_service
 from app.services.database import db_service
+from app.services.llm import llm_service
+from app.services.scraper import (
+    chunk_text_by_tokens,
+    process_faqs_into_chunks,
+    process_url_into_chunks,
+)
 
-SAAS_FAQS: List[Dict[str, Any]] = [
+SAAS_FAQS: list[dict[str, Any]] = [
     {
         "question": "What are your pricing tiers and plans?",
         "answer": (
@@ -166,8 +171,8 @@ async def seed_knowledge_base():
             if live_chunks:
                 url_chunks.extend(live_chunks[:2])
                 logger.info(f"-> Successfully scraped live page: {url}")
-        except Exception:
-            pass
+        except (httpx.HTTPError, ValueError, TypeError, OSError, RuntimeError) as exc:
+            logger.warning(f"Skipping live URL {url}: {exc}")
 
     all_chunks = faq_chunks + url_chunks
     logger.info(f"Total chunks assembled for indexing: {len(all_chunks)}")
