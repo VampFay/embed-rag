@@ -18,59 +18,144 @@
     </svg>
   `;
 
-  // Helper: Secure Markdown & Syntax Formatter
-  function formatMarkdown(text) {
-    if (!text) return "";
-    let html = text
-      .replace(/&/g, "&amp;")
-      .replace(/</g, "&lt;")
-      .replace(/>/g, "&gt;");
-
-    // Code blocks ```code```
-    html = html.replace(/```([a-zA-Z0-9_-]*)\n([\s\S]*?)```/g, function (_, lang, code) {
-      return "<pre style='background:#1e293b;color:#f8fafc;padding:10px 12px;border-radius:8px;font-family:monospace;font-size:12px;overflow-x:auto;margin:8px 0;'><code>" + code.trim() + "</code></pre>";
-    });
-
-    // Inline code `code`
-    html = html.replace(/`([^`]+)`/g, "<code style='background:#e2e8f0;padding:2px 5px;border-radius:4px;font-family:monospace;font-size:12px;color:#0f172a;'>$1</code>");
-
-    // Bold **text**
-    html = html.replace(/\*\*(.*?)\*\*/g, "<strong>$1</strong>");
-
-    // Italic *text*
-    html = html.replace(/\*([^\*]+)\*/g, "<em>$1</em>");
-
-    // Markdown links [title](url)
-    html = html.replace(/\[([^\]]+)\]\((https?:\/\/[^\s\)]+)\)/g, "<a href='$2' target='_blank' rel='noopener noreferrer' style='color:#2563eb;text-decoration:underline;'>$1</a>");
-
-    // Unordered lists (- item or * item)
-    html = html.replace(/^\s*[-*]\s+(.*)$/gm, "<li class='embedrag-li-bullet'>$1</li>");
-    html = html.replace(/(<li class='embedrag-li-bullet'>.*?<\/li>(\s*<li class='embedrag-li-bullet'>.*?<\/li>)*)/gs, "<ul style='padding-left:18px;margin:6px 0;'>$1</ul>");
-
-    // Numbered lists (1. item)
-    html = html.replace(/^\s*(\d+)\.\s+(.*)$/gm, "<li class='embedrag-li-number'>$2</li>");
-    html = html.replace(/(<li class='embedrag-li-number'>.*?<\/li>(\s*<li class='embedrag-li-number'>.*?<\/li>)*)/gs, "<ol style='padding-left:18px;margin:6px 0;'>$1</ol>");
-
-    // Paragraph breaks
-    html = html.replace(/\n\n/g, "<br/><br/>").replace(/\n/g, "<br/>");
-    return html;
+  // Safe localStorage helpers (handles private browsing / storage quota errors)
+  function storageGet(key) {
+    try {
+      return window.localStorage.getItem(key);
+    } catch (_) {
+      return null;
+    }
   }
 
-  // URL Sanitizer to prevent javascript: or data: injection
+  function storageSet(key, value) {
+    try {
+      window.localStorage.setItem(key, value);
+    } catch (_) {
+      // Ignore storage access errors
+    }
+  }
+
+  function storageRemove(key) {
+    try {
+      window.localStorage.removeItem(key);
+    } catch (_) {
+      // Ignore storage access errors
+    }
+  }
+
+  function escapeHtml(value) {
+    return String(value)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+  }
+
+  function unescapeBasicEntities(value) {
+    return String(value)
+      .replace(/&amp;/g, "&")
+      .replace(/&#39;/g, "'")
+      .replace(/&quot;/g, "\"")
+      .replace(/&lt;/g, "<")
+      .replace(/&gt;/g, ">");
+  }
+
+  // URL Sanitizer: allow only http(s):// URLs or safe relative paths
   function sanitizeUrl(url) {
     if (!url) return "#";
     const trimmed = String(url).trim();
-    if (trimmed.startsWith("https://") || trimmed.startsWith("http://")) {
+    if (/^https?:\/\//i.test(trimmed)) {
+      try {
+        const parsed = new URL(trimmed);
+        if (parsed.protocol === "https:" || parsed.protocol === "http:") {
+          return parsed.href;
+        }
+      } catch (_) {
+        return "#";
+      }
+      return "#";
+    }
+    if (trimmed.startsWith("/") && !trimmed.startsWith("//") && !trimmed.startsWith("/\\")) {
       return trimmed;
     }
     return "#";
+  }
+
+  // Helper: Secure Markdown & Syntax Formatter
+  function formatMarkdown(text) {
+    if (!text) return "";
+    let html = escapeHtml(text);
+
+    // Unique sentinel prefix that cannot collide with user text
+    let sentinel = "EMBEDRAGPLACEHOLDER";
+    while (html.includes(sentinel)) {
+      sentinel += "X";
+    }
+    const placeholders = [];
+    const stash = (fragment) => {
+      const token = `${sentinel}${placeholders.length}END`;
+      placeholders.push(fragment);
+      return token;
+    };
+
+    // 1. Extract fenced code blocks ```lang\ncode``` before any inline formatting
+    html = html.replace(/```([a-zA-Z0-9_-]*)\r?\n([\s\S]*?)```/g, function (_, lang, code) {
+      return stash(
+        `<pre style="background:#1e293b;color:#f8fafc;padding:10px 12px;border-radius:8px;font-family:monospace;font-size:12px;overflow-x:auto;margin:8px 0;"><code>${code.trim()}</code></pre>`
+      );
+    });
+
+    // 2. Extract inline code `code` before bold/italic/link formatting
+    html = html.replace(/`([^`]+)`/g, function (_, code) {
+      return stash(
+        `<code style="background:#e2e8f0;padding:2px 5px;border-radius:4px;font-family:monospace;font-size:12px;color:#0f172a;">${code}</code>`
+      );
+    });
+
+    // 3. Markdown links [title](url) with strict URL scheme validation and escaped attributes
+    html = html.replace(/\[([^\]]+)\]\(([^\s)]+)\)/g, function (match, label, rawHref) {
+      const decodedHref = unescapeBasicEntities(rawHref);
+      const safeHref = sanitizeUrl(decodedHref);
+      if (safeHref === "#") {
+        return label;
+      }
+      return stash(
+        `<a href="${escapeHtml(safeHref)}" target="_blank" rel="noopener noreferrer" style="color:#2563eb;text-decoration:underline;">${label}</a>`
+      );
+    });
+
+    // 4. Unordered lists (- item or * item) before italic so leading * isn't misparsed
+    html = html.replace(/^\s*[-*]\s+(.*)$/gm, "<li class=\"embedrag-li-bullet\">$1</li>");
+    html = html.replace(/(<li class="embedrag-li-bullet">.*?<\/li>(\s*<li class="embedrag-li-bullet">.*?<\/li>)*)/gs, "<ul style=\"padding-left:18px;margin:6px 0;\">$1</ul>");
+
+    // 5. Numbered lists (1. item)
+    html = html.replace(/^\s*\d+\.\s+(.*)$/gm, "<li class=\"embedrag-li-number\">$1</li>");
+    html = html.replace(/(<li class="embedrag-li-number">.*?<\/li>(\s*<li class="embedrag-li-number">.*?<\/li>)*)/gs, "<ol style=\"padding-left:18px;margin:6px 0;\">$1</ol>");
+
+    // 6. Bold **text**
+    html = html.replace(/\*\*([\s\S]*?)\*\*/g, "<strong>$1</strong>");
+
+    // 7. Italic *text*
+    html = html.replace(/\*([^*\n]+)\*/g, "<em>$1</em>");
+
+    // 8. Paragraph breaks
+    html = html.replace(/\n\n/g, "<br/><br/>").replace(/\n/g, "<br/>");
+
+    // 9. Restore stashed code blocks, inline code, and links verbatim
+    const placeholderRegex = new RegExp(`${sentinel}(\\d+)END`, "g");
+    html = html.replace(placeholderRegex, function (_, index) {
+      return placeholders[Number(index)] || "";
+    });
+
+    return html;
   }
 
   class EmbedRAGWidget {
     constructor() {
       this.isOpen = false;
       this.isStreaming = false;
-      this.sessionId = localStorage.getItem(STORAGE_KEY) || null;
+      this.sessionId = storageGet(STORAGE_KEY) || null;
       this.initUI();
       this.bindEvents();
       this.loadHistory();
@@ -126,6 +211,7 @@
               id="embedrag-input-box" 
               placeholder="Ask about pricing, refunds, rate limits..." 
               autocomplete="off"
+              maxlength="1500"
             />
             <button type="submit" class="embedrag-send-btn" id="embedrag-send-btn" aria-label="Send">
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="22" y1="2" x2="11" y2="13"></line><polygon points="22 2 15 22 11 13 2 9 22 2"></polygon></svg>
@@ -196,7 +282,7 @@
 
     resetSession() {
       if (confirm("Reset current chat conversation and start a new session?")) {
-        localStorage.removeItem(STORAGE_KEY);
+        storageRemove(STORAGE_KEY);
         this.sessionId = null;
         this.messageList.innerHTML = "";
         this.renderWelcome();
@@ -272,10 +358,32 @@
         }
       } catch (err) {
         console.warn("Could not load past session:", err);
-        localStorage.removeItem(STORAGE_KEY);
+        storageRemove(STORAGE_KEY);
         this.sessionId = null;
         this.renderWelcome();
       }
+    }
+
+    appendSources(row, sources) {
+      if (!sources || sources.length === 0) return;
+      const sourcesDiv = document.createElement("div");
+      sourcesDiv.className = "embedrag-sources";
+      const label = document.createElement("span");
+      label.className = "embedrag-sources-label";
+      label.textContent = "Sources:";
+      sourcesDiv.appendChild(label);
+
+      sources.forEach((src) => {
+        const cleanUrl = sanitizeUrl(src.url);
+        const pill = document.createElement("a");
+        pill.className = "embedrag-source-pill";
+        pill.href = cleanUrl;
+        pill.target = "_blank";
+        pill.rel = "noopener noreferrer";
+        pill.textContent = `🔗 ${src.title || "Documentation"}`;
+        sourcesDiv.appendChild(pill);
+      });
+      row.appendChild(sourcesDiv);
     }
 
     appendMessageBubble(role, content, sources = [], telemetry = null) {
@@ -288,28 +396,13 @@
       row.appendChild(bubble);
 
       // Render verified sources
-      if (sources && sources.length > 0) {
-        const sourcesDiv = document.createElement("div");
-        sourcesDiv.className = "embedrag-sources";
-        sourcesDiv.innerHTML = `<span class="embedrag-sources-label">Sources:</span>`;
-        sources.forEach((src) => {
-          const cleanUrl = sanitizeUrl(src.url);
-          const pill = document.createElement("a");
-          pill.className = "embedrag-source-pill";
-          pill.href = cleanUrl;
-          pill.target = "_blank";
-          pill.rel = "noopener noreferrer";
-          pill.innerHTML = `🔗 ${src.title || "Documentation"}`;
-          sourcesDiv.appendChild(pill);
-        });
-        row.appendChild(sourcesDiv);
-      }
+      this.appendSources(row, sources);
 
       // Render micro-telemetry
       if (telemetry && (telemetry.tokens || telemetry.latency)) {
         const telemDiv = document.createElement("div");
         telemDiv.className = "embedrag-msg-telemetry";
-        telemDiv.innerHTML = `<span>⚡ ${telemetry.latency}ms</span><span>·</span><span>📊 ${telemetry.tokens} tokens</span>`;
+        telemDiv.innerHTML = `<span>⚡ ${Number(telemetry.latency) || 0}ms</span><span>·</span><span>📊 ${Number(telemetry.tokens) || 0} tokens</span>`;
         row.appendChild(telemDiv);
       }
 
@@ -377,10 +470,10 @@
                   metaReceived = eventData;
                   if (eventData.session_id) {
                     this.sessionId = eventData.session_id;
-                    localStorage.setItem(STORAGE_KEY, this.sessionId);
+                    storageSet(STORAGE_KEY, this.sessionId);
                   }
                 } else if (eventData.type === "error") {
-                  accumulatedText += `\n\n⚠️ <em>${eventData.message || "Streaming error"}</em>`;
+                  accumulatedText += `\n\n⚠️ *${eventData.message || "Streaming error"}*`;
                   bubble.innerHTML = formatMarkdown(accumulatedText);
                 }
               } catch (e) {
@@ -390,7 +483,7 @@
           }
         }
       } catch (err) {
-        accumulatedText = `⚠️ <em>Error: ${err.message}</em>`;
+        accumulatedText = `⚠️ *Error: ${err.message}*`;
         bubble.innerHTML = formatMarkdown(accumulatedText);
       } finally {
         bubble.classList.remove("embedrag-typing-cursor");
@@ -398,26 +491,11 @@
         this.sendBtn.disabled = false;
 
         if (metaReceived) {
-          if (metaReceived.sources && metaReceived.sources.length > 0) {
-            const sourcesDiv = document.createElement("div");
-            sourcesDiv.className = "embedrag-sources";
-            sourcesDiv.innerHTML = `<span class="embedrag-sources-label">Sources:</span>`;
-            metaReceived.sources.forEach((src) => {
-              const cleanUrl = sanitizeUrl(src.url);
-              const pill = document.createElement("a");
-              pill.className = "embedrag-source-pill";
-              pill.href = cleanUrl;
-              pill.target = "_blank";
-              pill.rel = "noopener noreferrer";
-              pill.innerHTML = `🔗 ${src.title || "Documentation"}`;
-              sourcesDiv.appendChild(pill);
-            });
-            row.appendChild(sourcesDiv);
-          }
+          this.appendSources(row, metaReceived.sources);
 
           const telemDiv = document.createElement("div");
           telemDiv.className = "embedrag-msg-telemetry";
-          telemDiv.innerHTML = `<span>⚡ ${metaReceived.latency_ms}ms</span><span>·</span><span>📊 ${metaReceived.tokens} tokens</span>`;
+          telemDiv.innerHTML = `<span>⚡ ${Number(metaReceived.latency_ms) || 0}ms</span><span>·</span><span>📊 ${Number(metaReceived.tokens) || 0} tokens</span>`;
           row.appendChild(telemDiv);
 
           window.dispatchEvent(new CustomEvent("embedrag:telemetry", {

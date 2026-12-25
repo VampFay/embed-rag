@@ -6,7 +6,7 @@ from typing import Any
 from uuid import UUID
 
 import httpx
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, HTTPException, Request, status
 from fastapi.responses import StreamingResponse
 from openai import OpenAIError
 from slowapi import Limiter
@@ -18,6 +18,7 @@ from app.models import (
     MessageResponse,
     SessionHistoryResponse,
     SourceCitation,
+    get_utc_now,
 )
 from app.services.database import db_service
 from app.services.llm import llm_service
@@ -44,7 +45,6 @@ def deduplicate_sources(chunks: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 async def chat_event_generator(
     chat_req: ChatRequest,
-    client_ip: str
 ) -> AsyncGenerator[str, None]:
     start_time = time.perf_counter()
     full_response_text = []
@@ -90,11 +90,19 @@ async def chat_event_generator(
             context_chunks=matched_chunks,
             chat_history=recent_history
         ):
-            if event.get("type") == "token":
+            event_type = event.get("type")
+            if event_type == "token":
                 full_response_text.append(event["content"])
                 payload = {"type": "token", "content": event["content"]}
                 yield f"data: {json.dumps(payload)}\n\n"
-            elif event.get("type") == "usage":
+            elif event_type == "error":
+                err_payload = {
+                    "type": "error",
+                    "message": event.get("message", "A temporary streaming error occurred. Please try again.")
+                }
+                yield f"data: {json.dumps(err_payload)}\n\n"
+                return
+            elif event_type == "usage":
                 total_tokens = event.get("tokens", 0)
 
         # 6. Stream completion telemetry & persist assistant message
@@ -146,9 +154,8 @@ async def chat_stream(
     request: Request,
     payload: ChatRequest
 ):
-    client_ip = request.client.host if request.client else "127.0.0.1"
-    generator = chat_event_generator(payload, client_ip)
-    
+    generator = chat_event_generator(payload)
+
     return StreamingResponse(
         generator,
         media_type="text/event-stream",
@@ -166,8 +173,17 @@ async def chat_stream(
     summary="Get conversation history for a session",
     description="Fetches all past messages, sources, and telemetry recorded for this session ID."
 )
-async def get_session_history(session_id: UUID) -> SessionHistoryResponse:
-    session = await db_service.get_or_create_session(session_id=session_id)
+@limiter.limit("60/minute")
+async def get_session_history(
+    request: Request,
+    session_id: UUID,
+) -> SessionHistoryResponse:
+    session = await db_service.get_session(session_id=session_id)
+    if session is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Session not found"
+        )
     raw_messages = await db_service.get_all_session_messages(session_id=session_id)
 
     formatted_messages = []
@@ -187,6 +203,6 @@ async def get_session_history(session_id: UUID) -> SessionHistoryResponse:
     return SessionHistoryResponse(
         session_id=UUID(session["id"]),
         visitor_id=session.get("visitor_id"),
-        created_at=session.get("created_at") or "2026-11-06T00:00:00Z",
+        created_at=session.get("created_at") or get_utc_now(),
         messages=formatted_messages
     )

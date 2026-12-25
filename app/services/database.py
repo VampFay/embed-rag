@@ -1,6 +1,8 @@
+import asyncio
 import math
 import threading
 import uuid
+from collections import OrderedDict
 from datetime import datetime, timezone
 from typing import Any
 from uuid import UUID
@@ -19,24 +21,48 @@ def get_iso_now() -> str:
 
 class InMemoryDatabaseFallback:
     """
-    In-memory vector & session fallback store used for local testing,
-    pytest runs, or when live Supabase credentials have not yet been populated.
-    Thread-safe implementation with re-entrant lock.
+    Bounded, thread-safe in-memory vector & session fallback store used for local
+    testing, pytest runs, or when live Supabase credentials are not configured.
     """
-    def __init__(self):
+    def __init__(
+        self,
+        max_sessions: int = 500,
+        max_messages: int = 5000,
+        max_documents: int = 2000,
+    ):
         self._lock = threading.RLock()
-        self.sessions: dict[str, dict[str, Any]] = {}
+        self.max_sessions = max_sessions
+        self.max_messages = max_messages
+        self.max_documents = max_documents
+        self.sessions: OrderedDict[str, dict[str, Any]] = OrderedDict()
         self.messages: list[dict[str, Any]] = []
         self.documents: list[dict[str, Any]] = []
         self.next_message_id = 1
         self.next_doc_id = 1
 
+    def reset(self) -> None:
+        with self._lock:
+            self.sessions.clear()
+            self.messages.clear()
+            self.documents.clear()
+            self.next_message_id = 1
+            self.next_doc_id = 1
+
+    def get_session(self, session_id: UUID) -> dict[str, Any] | None:
+        with self._lock:
+            sid_str = str(session_id)
+            session = self.sessions.get(sid_str)
+            if session is not None:
+                self.sessions.move_to_end(sid_str)
+            return session
+
     def get_or_create_session(self, session_id: UUID | None = None, visitor_id: str | None = None) -> dict[str, Any]:
         with self._lock:
             sid_str = str(session_id) if session_id else str(uuid.uuid4())
             if sid_str in self.sessions:
+                self.sessions.move_to_end(sid_str)
                 return self.sessions[sid_str]
-            
+
             session_record = {
                 "id": sid_str,
                 "visitor_id": visitor_id,
@@ -44,6 +70,12 @@ class InMemoryDatabaseFallback:
                 "created_at": get_iso_now()
             }
             self.sessions[sid_str] = session_record
+            self.sessions.move_to_end(sid_str)
+
+            while len(self.sessions) > self.max_sessions:
+                evicted_sid, _ = self.sessions.popitem(last=False)
+                self.messages = [m for m in self.messages if m["session_id"] != evicted_sid]
+
             return session_record
 
     def get_recent_messages(self, session_id: UUID, limit: int = 6) -> list[dict[str, Any]]:
@@ -82,6 +114,9 @@ class InMemoryDatabaseFallback:
             }
             self.next_message_id += 1
             self.messages.append(msg)
+            if len(self.messages) > self.max_messages:
+                overflow = len(self.messages) - self.max_messages
+                del self.messages[:overflow]
             return msg
 
     def insert_document_chunks(self, chunks: list[dict[str, Any]]) -> int:
@@ -98,6 +133,9 @@ class InMemoryDatabaseFallback:
                 }
                 self.next_doc_id += 1
                 self.documents.append(doc)
+            if len(self.documents) > self.max_documents:
+                overflow = len(self.documents) - self.max_documents
+                del self.documents[:overflow]
             return len(chunks)
 
     def search_similar_chunks(
@@ -124,7 +162,6 @@ class InMemoryDatabaseFallback:
             doc_emb = doc.get("embedding", [])
             sim = 0.0
             if doc_emb and query_embedding and len(doc_emb) == len(query_embedding):
-                # Cosine similarity: (A · B) / (||A|| * ||B||)
                 dot = sum(a * b for a, b in zip(doc_emb, query_embedding))
                 norm_a = math.sqrt(sum(a * a for a in doc_emb))
                 norm_b = math.sqrt(sum(b * b for b in query_embedding))
@@ -181,6 +218,36 @@ class DatabaseService:
     def is_connected(self) -> bool:
         return self._supabase is not None
 
+    async def ping(self) -> bool:
+        """Performs a lightweight connectivity check against Supabase."""
+        if not self._supabase:
+            return False
+        try:
+            def _ping():
+                return self._supabase.table("chat_sessions").select("id").limit(1).execute()
+
+            await asyncio.to_thread(_ping)
+            return True
+        except (SupabaseException, PostgrestAPIError, httpx.HTTPError, OSError, RuntimeError, ValueError, TypeError, KeyError) as exc:
+            logger.warning(f"Supabase health ping failed: {exc}")
+            return False
+
+    async def get_session(self, session_id: UUID) -> dict[str, Any] | None:
+        if not self._supabase:
+            return fallback_db.get_session(session_id)
+
+        try:
+            def _fetch():
+                return self._supabase.table("chat_sessions").select("*").eq("id", str(session_id)).limit(1).execute()
+
+            res = await asyncio.to_thread(_fetch)
+            if res.data and len(res.data) > 0:
+                return res.data[0]
+            return None
+        except (SupabaseException, PostgrestAPIError, httpx.HTTPError, OSError, RuntimeError, ValueError, TypeError, KeyError) as exc:
+            logger.error(f"Supabase get_session failed: {exc}")
+            raise
+
     async def get_or_create_session(
         self,
         session_id: UUID | None = None,
@@ -191,9 +258,9 @@ class DatabaseService:
 
         try:
             if session_id:
-                res = self._supabase.table("chat_sessions").select("*").eq("id", str(session_id)).execute()
-                if res.data and len(res.data) > 0:
-                    return res.data[0]
+                existing = await self.get_session(session_id)
+                if existing is not None:
+                    return existing
 
             new_id = str(session_id) if session_id else str(uuid.uuid4())
             new_session = {
@@ -201,46 +268,56 @@ class DatabaseService:
                 "visitor_id": visitor_id,
                 "metadata": {}
             }
-            res = self._supabase.table("chat_sessions").insert(new_session).execute()
+
+            def _insert():
+                return self._supabase.table("chat_sessions").insert(new_session).execute()
+
+            res = await asyncio.to_thread(_insert)
             return res.data[0] if res.data else new_session
         except (SupabaseException, PostgrestAPIError, httpx.HTTPError, OSError, RuntimeError, ValueError, TypeError, KeyError) as exc:
-            logger.error(f"Supabase get_or_create_session failed: {exc}. Falling back to in-memory store.")
-            return fallback_db.get_or_create_session(session_id, visitor_id)
+            logger.error(f"Supabase get_or_create_session failed: {exc}")
+            raise
 
     async def get_recent_messages(self, session_id: UUID, limit: int = 6) -> list[dict[str, Any]]:
         if not self._supabase:
             return fallback_db.get_recent_messages(session_id, limit)
 
         try:
-            res = (
-                self._supabase.table("chat_messages")
-                .select("id, session_id, role, content, sources, tokens_used, latency_ms, created_at")
-                .eq("session_id", str(session_id))
-                .order("created_at", desc=True)
-                .limit(limit)
-                .execute()
-            )
+            def _fetch():
+                return (
+                    self._supabase.table("chat_messages")
+                    .select("id, session_id, role, content, sources, tokens_used, latency_ms, created_at")
+                    .eq("session_id", str(session_id))
+                    .order("created_at", desc=True)
+                    .limit(limit)
+                    .execute()
+                )
+
+            res = await asyncio.to_thread(_fetch)
             return list(reversed(res.data or []))
         except (SupabaseException, PostgrestAPIError, httpx.HTTPError, OSError, RuntimeError, ValueError, TypeError, KeyError) as exc:
-            logger.error(f"Supabase get_recent_messages failed: {exc}. Falling back to in-memory store.")
-            return fallback_db.get_recent_messages(session_id, limit)
+            logger.error(f"Supabase get_recent_messages failed: {exc}")
+            raise
 
     async def get_all_session_messages(self, session_id: UUID) -> list[dict[str, Any]]:
         if not self._supabase:
             return fallback_db.get_all_session_messages(session_id)
 
         try:
-            res = (
-                self._supabase.table("chat_messages")
-                .select("id, session_id, role, content, sources, tokens_used, latency_ms, created_at")
-                .eq("session_id", str(session_id))
-                .order("created_at", desc=False)
-                .execute()
-            )
+            def _fetch():
+                return (
+                    self._supabase.table("chat_messages")
+                    .select("id, session_id, role, content, sources, tokens_used, latency_ms, created_at")
+                    .eq("session_id", str(session_id))
+                    .order("created_at", desc=False)
+                    .execute()
+                )
+
+            res = await asyncio.to_thread(_fetch)
             return res.data or []
         except (SupabaseException, PostgrestAPIError, httpx.HTTPError, OSError, RuntimeError, ValueError, TypeError, KeyError) as exc:
             logger.error(f"Supabase get_all_session_messages failed: {exc}")
-            return fallback_db.get_all_session_messages(session_id)
+            raise
 
     async def save_message(
         self,
@@ -263,11 +340,15 @@ class DatabaseService:
                 "tokens_used": tokens_used,
                 "latency_ms": latency_ms
             }
-            res = self._supabase.table("chat_messages").insert(record).execute()
+
+            def _insert():
+                return self._supabase.table("chat_messages").insert(record).execute()
+
+            res = await asyncio.to_thread(_insert)
             return res.data[0] if res.data else record
         except (SupabaseException, PostgrestAPIError, httpx.HTTPError, OSError, RuntimeError, ValueError, TypeError, KeyError) as exc:
-            logger.error(f"Supabase save_message failed: {exc}. Saving to fallback store.")
-            return fallback_db.save_message(session_id, role, content, sources, tokens_used, latency_ms)
+            logger.error(f"Supabase save_message failed: {exc}")
+            raise
 
     async def insert_document_chunks(self, chunks: list[dict[str, Any]]) -> int:
         if not chunks:
@@ -281,12 +362,16 @@ class DatabaseService:
             total_inserted = 0
             for i in range(0, len(chunks), batch_size):
                 batch = chunks[i : i + batch_size]
-                res = self._supabase.table("documents").insert(batch).execute()
+
+                def _insert_batch(b=batch):
+                    return self._supabase.table("documents").insert(b).execute()
+
+                res = await asyncio.to_thread(_insert_batch)
                 total_inserted += len(res.data or batch)
             return total_inserted
         except (SupabaseException, PostgrestAPIError, httpx.HTTPError, OSError, RuntimeError, ValueError, TypeError, KeyError) as exc:
-            logger.error(f"Supabase insert_document_chunks failed: {exc}. Saving to fallback store.")
-            return fallback_db.insert_document_chunks(chunks)
+            logger.error(f"Supabase insert_document_chunks failed: {exc}")
+            raise
 
     async def search_similar_chunks(
         self,
@@ -304,11 +389,15 @@ class DatabaseService:
                 "match_threshold": threshold,
                 "match_count": count
             }
-            res = self._supabase.rpc("match_documents", params).execute()
+
+            def _rpc():
+                return self._supabase.rpc("match_documents", params).execute()
+
+            res = await asyncio.to_thread(_rpc)
             return res.data or []
         except (SupabaseException, PostgrestAPIError, httpx.HTTPError, OSError, RuntimeError, ValueError, TypeError, KeyError) as exc:
-            logger.error(f"Supabase match_documents RPC failed: {exc}. Using fallback search.")
-            return fallback_db.search_similar_chunks(query_embedding, threshold, count, query_text=query_text)
+            logger.error(f"Supabase match_documents RPC failed: {exc}")
+            raise
 
 
 db_service = DatabaseService()
