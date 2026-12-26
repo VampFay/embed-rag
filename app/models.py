@@ -43,19 +43,21 @@ class ChatRequest(BaseModel):
 
 
 class FAQItem(BaseModel):
-    question: str = Field(..., min_length=3, description="Frequently asked question")
-    answer: str = Field(..., min_length=5, description="Factual, definitive answer")
-    url: str | None = Field(default="https://acmecloud.ai/faq", description="Associated link for citations")
-    title: str | None = Field(default="Frequently Asked Questions", description="Section or document title")
+    question: str = Field(..., min_length=3, max_length=500, description="Frequently asked question")
+    answer: str = Field(..., min_length=5, max_length=4000, description="Factual, definitive answer")
+    url: str | None = Field(default="https://acmecloud.ai/faq", max_length=2048, description="Associated link for citations")
+    title: str | None = Field(default="Frequently Asked Questions", max_length=200, description="Section or document title")
 
 
 class IngestRequest(BaseModel):
     urls: list[HttpUrl] = Field(
         default_factory=list,
+        max_length=20,
         description="List of public documentation or marketing web page URLs to scrape and ingest."
     )
     faqs: list[FAQItem] = Field(
         default_factory=list,
+        max_length=100,
         description="List of structured Question-Answer pairs to embed into the knowledge base."
     )
 
@@ -81,6 +83,7 @@ class IngestResponse(BaseModel):
     chunks_indexed: int = Field(..., description="Total text chunks embedded and saved to Supabase pgvector")
     urls_processed: int = Field(..., description="Count of URLs successfully fetched and indexed")
     faqs_processed: int = Field(..., description="Count of FAQs converted to chunks and indexed")
+    failed_urls: list[str] = Field(default_factory=list, description="URLs that failed validation, scraping, or returned no content")
     timestamp: datetime = Field(default_factory=get_utc_now)
 
 

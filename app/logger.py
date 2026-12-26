@@ -1,4 +1,5 @@
 import logging
+import re
 import sys
 import time
 import uuid
@@ -8,6 +9,21 @@ from fastapi import Request, Response, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.middleware.base import BaseHTTPMiddleware
+
+REQUEST_ID_PATTERN = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
+
+SECURITY_HEADERS = {
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "DENY",
+    "Referrer-Policy": "strict-origin-when-cross-origin",
+}
+
+
+def sanitize_request_id(raw_req_id: str | None) -> str:
+    """Validates inbound X-Request-ID to prevent log injection and header abuse."""
+    if raw_req_id and REQUEST_ID_PATTERN.fullmatch(raw_req_id):
+        return raw_req_id
+    return str(uuid.uuid4())[:8]
 
 
 class StructuredFormatter(logging.Formatter):
@@ -33,9 +49,9 @@ logger = setup_logger()
 
 
 class RequestIDMiddleware(BaseHTTPMiddleware):
-    """Middleware attaching a unique request ID and measuring end-to-end request duration."""
+    """Middleware attaching a sanitized request ID, security headers, and timing."""
     async def dispatch(self, request: Request, call_next: Callable) -> Response:
-        req_id = request.headers.get("X-Request-ID") or str(uuid.uuid4())[:8]
+        req_id = sanitize_request_id(request.headers.get("X-Request-ID"))
         request.state.request_id = req_id
         start_time = time.perf_counter()
 
@@ -44,6 +60,8 @@ class RequestIDMiddleware(BaseHTTPMiddleware):
             duration_ms = round((time.perf_counter() - start_time) * 1000, 2)
             response.headers["X-Request-ID"] = req_id
             response.headers["X-Response-Time-Ms"] = str(duration_ms)
+            for header_name, header_value in SECURITY_HEADERS.items():
+                response.headers.setdefault(header_name, header_value)
 
             # Avoid spamming logs for static assets
             if not request.url.path.startswith("/static"):
@@ -65,26 +83,29 @@ class RequestIDMiddleware(BaseHTTPMiddleware):
                     "message": "An unexpected error occurred. Please contact support if the issue persists.",
                     "request_id": req_id,
                 },
-                headers={"X-Request-ID": req_id}
+                headers={"X-Request-ID": req_id, **SECURITY_HEADERS}
             )
 
 
 async def validation_exception_handler(request: Request, exc: RequestValidationError) -> JSONResponse:
     req_id = getattr(request.state, "request_id", "unknown")
+    safe_errors = [
+        {"loc": err.get("loc"), "msg": err.get("msg"), "type": err.get("type")}
+        for err in exc.errors()
+    ]
     logger.warning(
-        f"Validation error on {request.method} {request.url.path}: {exc.errors()}",
+        f"Validation error on {request.method} {request.url.path}: {safe_errors}",
         extra={"request_id": req_id}
     )
-    # Using integer 422 to avoid starlette deprecation warning
     return JSONResponse(
         status_code=422,
         content={
             "error": "ValidationError",
             "message": "The request body or parameters failed validation.",
-            "details": exc.errors(),
+            "details": safe_errors,
             "request_id": req_id
         },
-        headers={"X-Request-ID": req_id}
+        headers={"X-Request-ID": req_id, **SECURITY_HEADERS}
     )
 
 
@@ -103,6 +124,7 @@ async def rate_limit_exception_handler(request: Request, exc: Exception) -> JSON
         },
         headers={
             "X-Request-ID": req_id,
-            "Retry-After": "60"
+            "Retry-After": "60",
+            **SECURITY_HEADERS
         }
     )

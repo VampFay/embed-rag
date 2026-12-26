@@ -1,6 +1,8 @@
 
-from pydantic import Field
+from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+DEFAULT_ADMIN_API_KEY = "demo-secret-key-2026"
 
 
 class Settings(BaseSettings):
@@ -14,7 +16,7 @@ class Settings(BaseSettings):
     SUPABASE_SERVICE_ROLE_KEY: str = Field(default="your-supabase-service-role-key-here", description="Supabase service role secret key")
 
     # Security & Administration
-    ADMIN_API_KEY: str = Field(default="demo-secret-key-2026", description="API key to protect ingestion endpoints")
+    ADMIN_API_KEY: str = Field(default=DEFAULT_ADMIN_API_KEY, description="API key to protect ingestion endpoints")
     ALLOWED_ORIGINS: str = Field(default="*", description="Allowed CORS origins, comma-separated or *")
 
     # Server Runtime Settings
@@ -28,6 +30,16 @@ class Settings(BaseSettings):
         env_file_encoding="utf-8",
         extra="ignore"
     )
+
+    @model_validator(mode="after")
+    def validate_production_secrets(self) -> "Settings":
+        if self.ENVIRONMENT.strip().lower() == "production" and (
+            not self.ADMIN_API_KEY.strip() or self.ADMIN_API_KEY.strip() == DEFAULT_ADMIN_API_KEY
+        ):
+            raise ValueError(
+                "ADMIN_API_KEY must be set to a strong non-default value when ENVIRONMENT=production."
+            )
+        return self
 
     @property
     def cors_origins(self) -> list[str]:

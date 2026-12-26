@@ -1,34 +1,40 @@
 # Multi-stage lightweight Python container for EmbedRAG
-FROM python:3.11-slim as base
+FROM python:3.11-slim AS builder
 
-# Set environment flags
-ENV PYTHONUNBUFFERED=1 \
-    PYTHONDONTWRITEBYTECODE=1 \
-    PIP_NO_CACHE_DIR=1 \
-    PORT=8000
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PIP_NO_CACHE_DIR=1
 
-WORKDIR /app
+WORKDIR /build
 
-# Install system dependencies (build-essential/curl if needed)
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    curl \
-    && rm -rf /var/lib/apt/lists/*
+RUN python -m venv /opt/venv
+ENV PATH="/opt/venv/bin:$PATH"
 
-# Install python dependencies
 COPY requirements.txt .
 RUN pip install --upgrade pip && \
     pip install -r requirements.txt
 
-# Copy application code and frontend static assets
-COPY . .
+FROM python:3.11-slim AS runtime
 
-# Expose target server port
+ENV PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PATH="/opt/venv/bin:$PATH" \
+    PORT=8000
+
+RUN groupadd --system appgroup && \
+    useradd --system --gid appgroup --home-dir /app --shell /usr/sbin/nologin appuser
+
+WORKDIR /app
+
+COPY --from=builder /opt/venv /opt/venv
+COPY --chown=appuser:appgroup app ./app
+COPY --chown=appuser:appgroup frontend ./frontend
+COPY --chown=appuser:appgroup scripts ./scripts
+
+USER appuser
+
 EXPOSE 8000
 
-# Healthcheck for container orchestration (Railway, Render, Fly.io, ECS)
 HEALTHCHECK --interval=30s --timeout=5s --start-period=5s --retries=3 \
-    CMD sh -c "curl -f http://localhost:\${PORT:-8000}/health || exit 1"
+    CMD python -c "import os, urllib.request; port = os.environ.get('PORT', '8000'); urllib.request.urlopen(f'http://127.0.0.1:{port}/health', timeout=4)" || exit 1
 
-# Start Uvicorn ASGI server with dynamic port support
-CMD ["sh", "-c", "uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8000}"]
-
+CMD ["sh", "-c", "exec uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8000}"]

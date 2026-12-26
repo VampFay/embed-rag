@@ -43,10 +43,6 @@ async def lifespan(app: FastAPI):
     yield
 
 
-# Auto-seed immediately on import
-auto_seed_fallback_if_empty()
-
-
 # Initialize FastAPI application
 app = FastAPI(
     title="EmbedRAG API",
@@ -90,10 +86,12 @@ app.include_router(ingest_router)
     description="Returns connectivity status for Supabase pgvector and the OpenAI LLM service."
 )
 async def health_check():
+    db_ok = await db_service.ping()
+    health_status = "healthy" if (db_ok or not settings.is_supabase_configured) else "degraded"
     return HealthResponse(
-        status="healthy",
+        status=health_status,
         version="1.0.0",
-        database_connected=db_service.is_connected,
+        database_connected=db_ok,
         llm_connected=llm_service.is_connected,
         vector_store="supabase-pgvector"
     )
