@@ -157,16 +157,16 @@ class InMemoryDatabaseFallback:
             stop_words = {"what", "are", "your", "is", "the", "how", "do", "you", "to", "for", "a", "an", "and", "in", "of", "on", "can", "i"}
             query_words = {w for w in clean_q.split() if len(w) > 2 and w not in stop_words}
 
+        query_norm = math.sqrt(sum(b * b for b in query_embedding)) if query_embedding else 0.0
         scored = []
         for doc in docs_snapshot:
             doc_emb = doc.get("embedding", [])
             sim = 0.0
-            if doc_emb and query_embedding and len(doc_emb) == len(query_embedding):
-                dot = sum(a * b for a, b in zip(doc_emb, query_embedding))
+            if doc_emb and query_norm > 0 and len(doc_emb) == len(query_embedding):
+                dot = sum(a * b for a, b in zip(doc_emb, query_embedding, strict=True))
                 norm_a = math.sqrt(sum(a * a for a in doc_emb))
-                norm_b = math.sqrt(sum(b * b for b in query_embedding))
-                if norm_a > 0 and norm_b > 0:
-                    sim = dot / (norm_a * norm_b)
+                if norm_a > 0:
+                    sim = dot / (norm_a * query_norm)
 
             # In offline/mock mode, enhance scoring using keyword matching against title and content
             if not settings.is_openai_configured and query_words:
