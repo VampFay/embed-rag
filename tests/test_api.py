@@ -1,16 +1,40 @@
+import asyncio
 import json
+import shutil
+import subprocess
+from pathlib import Path
+from unittest.mock import AsyncMock, MagicMock
+from uuid import uuid4
 
+import httpx
 import pytest
 from httpx import ASGITransport, AsyncClient
+from openai import OpenAIError
+from pydantic import ValidationError
 
-from app.config import settings
-from app.main import app
+from app.config import DEFAULT_ADMIN_API_KEY, Settings, settings
+from app.main import app, auto_seed_fallback_if_empty
 from app.routers.chat import limiter
-from app.services.database import DatabaseService
-from app.services.llm import llm_service
+from app.services.database import DatabaseService, InMemoryDatabaseFallback, fallback_db
+from app.services.llm import LLMService, llm_service
+from app.services.scraper import (
+    fetch_and_clean_url,
+    get_token_encoder,
+    validate_public_url,
+)
 
-# Disable rate limiting during automated test suite execution to prevent 429 in rapid CI runs
+# Disable rate limiting during automated test suite execution to prevent 429 in rapid CI runs.
+# test_rate_limit_enforced enables it locally inside a try/finally block.
 limiter.enabled = False
+
+
+@pytest.fixture(autouse=True)
+def isolate_fallback_state():
+    """Resets and cleanly seeds the in-memory fallback store around every test."""
+    fallback_db.reset()
+    auto_seed_fallback_if_empty()
+    yield
+    fallback_db.reset()
 
 
 @pytest.mark.asyncio
@@ -29,17 +53,14 @@ async def test_health_check():
 async def test_static_files_and_landing_page():
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test", timeout=30.0) as client:
-        # 1. Landing page
         res_home = await client.get("/")
         assert res_home.status_code == 200
         assert "AcmeCloud AI" in res_home.text
 
-        # 2. Static Widget JavaScript
         res_js = await client.get("/static/widget.js")
         assert res_js.status_code == 200
         assert "EmbedRAG" in res_js.text
 
-        # 3. Static Widget CSS
         res_css = await client.get("/static/widget.css")
         assert res_css.status_code == 200
         assert "embedrag-launcher" in res_css.text
@@ -49,17 +70,37 @@ async def test_static_files_and_landing_page():
 async def test_ingest_unauthorized():
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test", timeout=30.0) as client:
-        # Missing header
         res1 = await client.post("/api/v1/ingest", json={"faqs": []})
         assert res1.status_code == 401
 
-        # Invalid header
         res2 = await client.post(
             "/api/v1/ingest",
             headers={"X-API-Key": "invalid-secret-key"},
             json={"faqs": []}
         )
         assert res2.status_code == 401
+
+
+@pytest.mark.asyncio
+async def test_ingest_non_ascii_api_key_returns_401():
+    from fastapi import HTTPException
+
+    from app.routers.ingest import verify_admin_key
+
+    # Direct call with full Unicode (non-ASCII emoji)
+    with pytest.raises(HTTPException) as exc_info:
+        verify_admin_key("héllo-🔑")
+    assert exc_info.value.status_code == 401
+
+    # Wire-level latin-1 non-ASCII header bytes over HTTP
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test", timeout=30.0) as client:
+        res = await client.post(
+            "/api/v1/ingest",
+            headers=[(b"X-API-Key", "héllo-secret".encode("latin-1"))],
+            json={"faqs": []}
+        )
+        assert res.status_code == 401
 
 
 @pytest.mark.asyncio
@@ -86,17 +127,21 @@ async def test_ingest_authorized():
         assert data["status"] == "success"
         assert data["chunks_indexed"] >= 1
         assert data["faqs_processed"] == 1
+        assert data["failed_urls"] == []
 
 
 @pytest.mark.asyncio
 async def test_chat_input_validation():
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test", timeout=30.0) as client:
-        # Empty string violates min_length=1
         res = await client.post("/api/v1/chat", json={"message": ""})
         assert res.status_code == 422
         err_data = res.json()
         assert err_data["error"] == "ValidationError"
+        # Ensure raw input payload internals are not echoed back
+        for detail in err_data["details"]:
+            assert "input" not in detail
+            assert "ctx" not in detail
 
 
 @pytest.mark.asyncio
@@ -141,8 +186,19 @@ async def test_chat_stream_and_session_continuity():
         assert len(hist_data["messages"]) == 2
         assert hist_data["messages"][0]["role"] == "user"
         assert hist_data["messages"][1]["role"] == "assistant"
-        # Confirm user message was not duplicated
         assert hist_data["messages"][0]["content"] == "What are your pricing tiers?"
+
+
+@pytest.mark.asyncio
+async def test_get_missing_session_returns_404_without_creating_row():
+    missing_id = str(uuid4())
+    initial_count = len(fallback_db.sessions)
+
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test", timeout=30.0) as client:
+        res = await client.get(f"/api/v1/sessions/{missing_id}")
+        assert res.status_code == 404
+        assert len(fallback_db.sessions) == initial_count
 
 
 @pytest.mark.asyncio
@@ -199,23 +255,21 @@ async def test_batch_embedding_generation():
     assert len(embeddings) == 2
     assert len(embeddings[0]) == 1536
     assert len(embeddings[1]) == 1536
+    assert embeddings[0] != embeddings[1]
 
 
 @pytest.mark.asyncio
 async def test_openapi_and_docs_endpoints():
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test", timeout=30.0) as client:
-        # Swagger UI
         res_docs = await client.get("/docs")
         assert res_docs.status_code == 200
         assert "swagger-ui" in res_docs.text
 
-        # ReDoc
         res_redoc = await client.get("/redoc")
         assert res_redoc.status_code == 200
         assert "redoc" in res_redoc.text
 
-        # OpenAPI JSON Spec
         res_spec = await client.get("/openapi.json")
         assert res_spec.status_code == 200
         schema = res_spec.json()
@@ -238,13 +292,14 @@ async def test_ingest_empty_payload():
         data = res.json()
         assert data["status"] == "no_content"
         assert data["chunks_indexed"] == 0
+        assert data["failed_urls"] == []
 
 
 @pytest.mark.asyncio
 async def test_ingest_with_mocked_urls(monkeypatch):
     from app.routers import ingest
 
-    async def mock_process_url(url: str):
+    async def mock_process_url(url: str, client=None):
         return [
             {
                 "url": url,
@@ -275,11 +330,50 @@ async def test_ingest_with_mocked_urls(monkeypatch):
         assert data["status"] == "success"
         assert data["urls_processed"] == 2
         assert data["chunks_indexed"] >= 2
+        assert data["failed_urls"] == []
+
+
+@pytest.mark.asyncio
+async def test_ingest_reports_partial_url_failures(monkeypatch):
+    from app.routers import ingest
+
+    async def mock_process_url(url: str, client=None):
+        if "fail" in url:
+            raise RuntimeError("scrape failed")
+        return [
+            {
+                "url": url,
+                "title": "Good Page",
+                "content": "Valid documentation content.",
+                "metadata": {"source": "web_scrape", "chunk_index": 0}
+            }
+        ]
+
+    monkeypatch.setattr(ingest, "process_url_into_chunks", mock_process_url)
+
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test", timeout=30.0) as client:
+        payload = {
+            "urls": [
+                "https://example.com/docs/good",
+                "https://example.com/docs/fail",
+            ],
+            "faqs": []
+        }
+        res = await client.post(
+            "/api/v1/ingest",
+            headers={"X-API-Key": settings.ADMIN_API_KEY},
+            json=payload
+        )
+        assert res.status_code == 200
+        data = res.json()
+        assert data["status"] == "partial_success"
+        assert data["urls_processed"] == 1
+        assert data["failed_urls"] == ["https://example.com/docs/fail"]
 
 
 @pytest.mark.asyncio
 async def test_concurrent_chat_sessions():
-    import asyncio
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test", timeout=30.0) as client:
         async def send_concurrent_query(q_text, idx):
@@ -307,3 +401,196 @@ def test_database_invalid_supabase_url_falls_back(monkeypatch: pytest.MonkeyPatc
     monkeypatch.setattr(settings, "SUPABASE_SERVICE_ROLE_KEY", "test-non-placeholder-key")
     service = DatabaseService()
     assert not service.is_connected
+
+
+@pytest.mark.parametrize(
+    "unsafe_url",
+    [
+        "http://127.0.0.1/admin",
+        "http://169.254.169.254/latest/meta-data/",
+        "http://10.0.0.1/internal",
+        "http://[::1]/secret",
+        "http://[::ffff:127.0.0.1]/secret",
+        "http://100.64.0.1/cgnat",
+        "file:///etc/passwd",
+        "ftp://example.com/resource",
+        "https://user:pass@93.184.216.34/",
+    ],
+)
+def test_ssrf_blocks_unsafe_urls(unsafe_url: str) -> None:
+    with pytest.raises(ValueError):
+        validate_public_url(unsafe_url)
+
+
+@pytest.mark.asyncio
+async def test_scraper_rejects_disallowed_content_type_and_oversized_body(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("app.services.scraper.validate_public_url", lambda u: u)
+
+    def json_handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, headers={"Content-Type": "application/json"}, text='{"secret": true}')
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(json_handler)) as client:
+        with pytest.raises(ValueError, match="Unsupported Content-Type"):
+            await fetch_and_clean_url("https://93.184.216.34/api", client=client)
+
+    def big_handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, headers={"Content-Type": "text/plain"}, text="a" * 2048)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(big_handler)) as client:
+        with pytest.raises(ValueError, match="maximum allowed size"):
+            await fetch_and_clean_url("https://93.184.216.34/big", client=client, max_bytes=1024)
+
+
+@pytest.mark.asyncio
+async def test_request_id_sanitization_and_security_headers():
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test", timeout=30.0) as client:
+        res_bad = await client.get("/health", headers={"X-Request-ID": "abc\r\nInjected: yes"})
+        assert res_bad.status_code == 200
+        req_id = res_bad.headers["X-Request-ID"]
+        assert "\r" not in req_id
+        assert "\n" not in req_id
+        assert "Injected" not in req_id
+        assert res_bad.headers["X-Content-Type-Options"] == "nosniff"
+        assert res_bad.headers["X-Frame-Options"] == "DENY"
+        assert res_bad.headers["Referrer-Policy"] == "strict-origin-when-cross-origin"
+
+        res_good = await client.get("/health", headers={"X-Request-ID": "req_123.abc-9"})
+        assert res_good.headers["X-Request-ID"] == "req_123.abc-9"
+
+
+def test_production_forbids_default_admin_api_key():
+    with pytest.raises(ValidationError):
+        Settings(ENVIRONMENT="production", ADMIN_API_KEY=DEFAULT_ADMIN_API_KEY)
+
+    prod_settings = Settings(ENVIRONMENT="production", ADMIN_API_KEY="strong-unique-prod-secret-value")
+    assert prod_settings.ADMIN_API_KEY == "strong-unique-prod-secret-value"
+
+
+@pytest.mark.asyncio
+async def test_rate_limit_enforced():
+    limiter.reset()
+    limiter.enabled = True
+    try:
+        transport = ASGITransport(app=app)
+        async with AsyncClient(transport=transport, base_url="http://test", timeout=30.0) as client:
+            statuses = []
+            for _ in range(21):
+                res = await client.post("/api/v1/chat", json={"message": "hi"})
+                statuses.append(res.status_code)
+                if res.status_code == 429:
+                    assert res.json()["error"] == "RateLimitExceeded"
+                    assert res.headers.get("Retry-After") == "60"
+            assert 429 in statuses
+    finally:
+        limiter.enabled = False
+        limiter.reset()
+
+
+@pytest.mark.asyncio
+async def test_llm_errors_do_not_silently_fallback_when_client_configured():
+    service = LLMService()
+    mock_client = MagicMock()
+    mock_client.embeddings.create = AsyncMock(side_effect=OpenAIError("upstream boom"))
+    mock_client.chat.completions.create = AsyncMock(side_effect=OpenAIError("upstream boom"))
+    service._client = mock_client
+
+    with pytest.raises(OpenAIError):
+        await service.generate_embedding("hello world")
+
+    with pytest.raises(OpenAIError):
+        await service.generate_embeddings_batch(["hello"])
+
+    events = [
+        event
+        async for event in service.stream_rag_response("What are your pricing tiers?", [], [])
+    ]
+    assert len(events) == 1
+    assert events[0]["type"] == "error"
+
+
+def test_fallback_db_caps_sessions_and_messages():
+    store = InMemoryDatabaseFallback(max_sessions=2, max_messages=3, max_documents=2)
+    s1 = store.get_or_create_session(visitor_id="v1")
+    s2 = store.get_or_create_session(visitor_id="v2")
+    store.save_message(uuid4(), "user", "m1")
+    store.save_message(uuid4(), "user", "m2")
+    store.save_message(uuid4(), "user", "m3")
+    store.save_message(uuid4(), "user", "m4")
+    assert len(store.messages) == 3
+
+    # Touch s1 so s2 is evicted when s3 is added
+    assert store.get_session(uuid4()) is None
+    store.get_or_create_session(uuid4(), visitor_id="v3")
+    assert len(store.sessions) == 2
+    assert s1["id"] in store.sessions or s2["id"] in store.sessions
+
+    store.insert_document_chunks([{"content": "a"}, {"content": "b"}, {"content": "c"}])
+    assert len(store.documents) == 2
+
+
+def test_token_encoder_is_cached():
+    assert get_token_encoder.cache_info().maxsize == 8
+
+
+def test_widget_js_xss_sanitization():
+    node_bin = shutil.which("node")
+    if not node_bin:
+        pytest.skip("node not installed")
+
+    widget_path = Path(__file__).resolve().parent.parent / "frontend" / "widget.js"
+    widget_src = widget_path.read_text(encoding="utf-8")
+
+    # Verify DOM hardening in widget source
+    assert "pill.textContent =" in widget_src
+    assert "pill.innerHTML" not in widget_src
+    assert 'maxlength="1500"' in widget_src
+    assert "<em>${" not in widget_src
+    assert "function storageGet" in widget_src
+
+    start = widget_src.index("  function escapeHtml(")
+    end = widget_src.index("  class EmbedRAGWidget")
+    helpers_src = widget_src[start:end]
+
+    script = f"""
+{helpers_src}
+const assert = require("assert");
+
+assert.strictEqual(sanitizeUrl("javascript:alert(1)"), "#");
+assert.strictEqual(sanitizeUrl("data:text/html,<script>alert(1)</script>"), "#");
+assert.strictEqual(sanitizeUrl("//evil.com/path"), "#");
+assert.strictEqual(sanitizeUrl("/docs/getting-started"), "/docs/getting-started");
+assert.strictEqual(sanitizeUrl("https://example.com/a?x=1&y=2"), "https://example.com/a?x=1&y=2");
+
+const xss = formatMarkdown("<script>alert(1)</script>");
+assert(!xss.includes("<script>"));
+assert(xss.includes("&lt;script&gt;"));
+
+const attrBreakout = formatMarkdown("[x](https://example.com/' onmouseover='alert(1))");
+assert(!attrBreakout.includes("onmouseover='alert"));
+assert(!attrBreakout.includes("href='"));
+
+const jsLink = formatMarkdown("[click](javascript:alert(1))");
+assert(!jsLink.includes("<a "));
+
+const codeBlock = formatMarkdown("```py\\n*not_italic* **not_bold** [not_link](https://example.com)\\n```");
+assert(codeBlock.includes("<pre "));
+assert(!codeBlock.includes("<em>"));
+assert(!codeBlock.includes("<strong>"));
+assert(!codeBlock.includes("<a "));
+assert(!codeBlock.includes("<br/>"));
+
+const inlineCode = formatMarkdown("use `*raw*` here");
+assert(inlineCode.includes("<code "));
+assert(inlineCode.includes("*raw*"));
+assert(!inlineCode.includes("<em>"));
+
+const errFmt = formatMarkdown("⚠️ *Error: boom*");
+assert(errFmt.includes("<em>Error: boom</em>"));
+assert(!errFmt.includes("&lt;em&gt;"));
+
+console.log("OK");
+"""
+    proc = subprocess.run([node_bin, "-e", script], capture_output=True, text=True, check=False)
+    assert proc.returncode == 0, f"Widget XSS check failed: {proc.stderr}\n{proc.stdout}"
+    assert "OK" in proc.stdout

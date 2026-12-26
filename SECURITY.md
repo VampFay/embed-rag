@@ -12,22 +12,20 @@ Do **not** open public GitHub issues with exploit details, credentials, or proof
 
 ## Implemented Security Controls & Operational Boundaries
 
-### 1. Admin Ingestion Authentication & SSRF Bounds (`app/routers/ingest.py`, `app/models.py`, `app/services/scraper.py`)
+### 1. Admin Ingestion Authentication & SSRF Protection (`app/routers/ingest.py`, `app/services/scraper.py`, `app/config.py`)
 
-- **API Key Authorization:** `POST /api/v1/ingest` requires the `X-API-Key` header via `verify_admin_key`, verified against `settings.ADMIN_API_KEY` using constant-time comparison (`secrets.compare_digest`).
-- **URL Scheme Validation:** `IngestRequest.urls` validates each target URL using Pydantic `HttpUrl`, restricting accepted schemes to `http://` and `https://`.
-- **Concurrency & Timeout Caps:** URL scraping executes under `asyncio.Semaphore(5)` bounded concurrency with a per-request HTTP timeout of `12.0s` (`fetch_and_clean_url`).
-- **Operational Boundary (SSRF):** `fetch_and_clean_url` uses `httpx.AsyncClient(timeout=timeout_seconds, follow_redirects=True)` and does **not** perform DNS resolution checks or block private, loopback, link-local, or cloud-metadata IP/CIDR ranges in Python application code. Operators must keep `ADMIN_API_KEY` confidential (never expose it in frontend or client code) and enforce network-level egress filtering in production deployments when ingesting untrusted URLs.
+- **API Key Authorization:** `POST /api/v1/ingest` requires `X-API-Key` verified via constant-time byte comparison (`secrets.compare_digest`). When `ENVIRONMENT=production`, startup validation rejects empty or default `ADMIN_API_KEY` values.
+- **SSRF & Redirect Hardening:** `validate_public_url` restricts schemes to `http`/`https`, rejects embedded credentials, resolves hostnames, and blocks non-global, private, loopback, link-local, multicast, reserved, unspecified, CGNAT (`100.64.0.0/10`), and IPv4-mapped IPv6 targets on every redirect hop (`follow_redirects=False`, max `5` redirects).
+- **Content-Type & Body Caps:** Scraping enforces a strict allowlist (`text/html`, `text/plain`, `application/xhtml+xml`), bounded concurrency (`asyncio.Semaphore(5)`), `12.0s` timeout, and a streamed `2 MB` maximum response size.
+- **Operational Boundary (DNS Rebinding):** Because DNS resolution occurs prior to the HTTP socket connect, production deployments ingesting untrusted URLs should also enforce network-level egress filtering against internal/metadata CIDRs.
 
-### 2. Markdown & URL Sanitization (`frontend/widget.js`)
+### 2. Widget XSS & URL Sanitization (`frontend/widget.js`)
 
-- **Markdown Escaping:** `formatMarkdown(text)` escapes `&`, `<`, and `>` (`&amp;`, `&lt;`, `&gt;`) before applying regex formatting for code blocks, inline code, emphasis, lists, and links (`[title](https?://...)` rendered with `target='_blank' rel='noopener noreferrer'`).
-- **Citation URL Sanitization:** `sanitizeUrl(url)` restricts source citation links to `http://` and `https://` URLs and returns `"#"` for any other scheme (blocking `javascript:` and `data:` URIs). Rendered citation anchors use `target="_blank"` and `rel="noopener noreferrer"`.
-- **Trust Boundary:** `formatMarkdown` outputs single-quoted `href='$2'` attributes and citation pill rendering inserts `src.title` into `innerHTML`, so ingested document metadata (`title` and `url`) is treated as trusted admin-ingested data.
+- **Markdown Escaping:** `formatMarkdown` escapes `&`, `<`, `>`, `"`, and `'` before formatting, stashes fenced/inline code blocks and validated links with collision-free sentinels, and emits double-quoted, attribute-escaped `href` values with `target="_blank" rel="noopener noreferrer"`.
+- **URL & Citation Hardening:** `sanitizeUrl` allows only `http://`, `https://`, and safe relative `/` paths (blocking `javascript:`, `data:`, and protocol-relative `//` URLs). Citation pills are constructed via DOM APIs (`textContent`) rather than `innerHTML`.
 
-### 3. Chat Validation, Rate Limiting, CORS & Secrets (`app/models.py`, `app/routers/chat.py`, `app/main.py`, `app/config.py`)
+### 3. Chat Validation, Rate Limiting, Headers & Database RLS (`app/main.py`, `app/logger.py`, `app/routers/chat.py`, `supabase/schema.sql`)
 
-- **Input Bounds:** `ChatRequest.message` is constrained to `1..1500` characters, `visitor_id` to `128` characters, and `session_id` to a valid `UUID`.
-- **Rate Limiting:** `POST /api/v1/chat` is rate-limited via `SlowAPI` (`@limiter.limit("20/minute")` per IP address).
-- **CORS:** `CORSMiddleware` automatically disables `allow_credentials` when `ALLOWED_ORIGINS` is configured as wildcard `*`.
-- **Server-Side Secrets:** `OPENAI_API_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, and `ADMIN_API_KEY` are loaded via `pydantic-settings` on the backend and must never be bundled into client-facing assets.
+- **Input Bounds & Rate Limiting:** `ChatRequest.message` is bounded to `1..1500` characters, `visitor_id` to `128` characters, and `session_id` to a valid `UUID`. `POST /api/v1/chat` is limited to `20/minute` and `GET /api/v1/sessions/{session_id}` to `60/minute` per IP via `SlowAPI`.
+- **Security Headers & Request IDs:** `RequestIDMiddleware` sanitizes inbound `X-Request-ID` headers against CRLF injection and sets `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, and `Referrer-Policy: strict-origin-when-cross-origin`.
+- **Supabase RLS & CORS:** Row Level Security is enabled on `documents`, `chat_sessions`, and `chat_messages` (backend accesses via service role key). `CORSMiddleware` disables `allow_credentials` when `ALLOWED_ORIGINS=*`.

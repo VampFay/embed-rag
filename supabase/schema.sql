@@ -55,7 +55,12 @@ on chat_messages (session_id, created_at asc);
 create index if not exists idx_documents_url 
 on documents (url);
 
--- 8. Stored Procedure for Cosine Similarity Search
+-- 8. Row Level Security (backend accesses tables via service role key)
+alter table documents enable row level security;
+alter table chat_sessions enable row level security;
+alter table chat_messages enable row level security;
+
+-- 9. Stored Procedure for Cosine Similarity Search
 create or replace function match_documents (
     query_embedding vector(1536),
     match_threshold float default 0.35,
@@ -70,6 +75,7 @@ returns table (
 )
 language plpgsql
 stable
+set search_path = public, pg_temp
 as $$
 begin
     return query
