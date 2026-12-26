@@ -289,6 +289,6 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=5s --retries=3 \
 
 ## 📄 License
 
-This project is licensed under the [MIT License](LICENSE) (`Copyright (c) 2026 Fayaz Saju`).
+This project is licensed under the [MIT License](LICENSE) (`Copyright (c) 2026 fay (VampFay)`).
 
 For vulnerability reporting and security documentation, see [`SECURITY.md`](SECURITY.md).
