@@ -64,7 +64,7 @@ async def ingest_knowledge(
             url_list = list(payload.urls)
             results = await asyncio.gather(*(fetch_single_url(u) for u in url_list), return_exceptions=True)
 
-        for target_url, res in zip(url_list, results):
+        for target_url, res in zip(url_list, results, strict=True):
             url_str = str(target_url)
             if isinstance(res, list) and res:
                 all_chunks.extend(res)
