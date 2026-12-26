@@ -31,6 +31,7 @@ def _is_blocked_ip(ip_obj: ipaddress.IPv4Address | ipaddress.IPv6Address) -> boo
         or ip_obj.is_multicast
         or ip_obj.is_reserved
         or ip_obj.is_unspecified
+        or not ip_obj.is_global
     ):
         return True
     return isinstance(ip_obj, ipaddress.IPv4Address) and ip_obj in CGNAT_NETWORK
@@ -257,7 +258,7 @@ async def process_url_into_chunks(
         structured_chunks = []
         for idx, chunk_str in enumerate(raw_chunks):
             structured_chunks.append({
-                "url": url,
+                "url": page_data["url"],
                 "title": page_data["title"],
                 "content": chunk_str,
                 "metadata": {

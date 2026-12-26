@@ -1,11 +1,11 @@
-# EmbedRAG — Production-Ready Website AI Chatbot MVP
+# EmbedRAG — Production-Ready Website RAG Chatbot
 
 [![CI Test Suite](https://github.com/VampFay/embed-rag/actions/workflows/ci.yml/badge.svg)](https://github.com/VampFay/embed-rag/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.119+-009688?style=flat&logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com)
 [![Supabase](https://img.shields.io/badge/Supabase-pgvector-3ECF8E?style=flat&logo=supabase&logoColor=white)](https://supabase.com)
 [![OpenAI](https://img.shields.io/badge/OpenAI-gpt--4o--mini-412991?style=flat&logo=openai&logoColor=white)](https://openai.com)
-[![Tests](https://img.shields.io/badge/Tests-14%2F14%20Passing-brightgreen.svg)](#automated-testing)
+[![Tests](https://img.shields.io/badge/Tests-34%2F34%20Passing-brightgreen.svg)](#automated-testing)
 
 A drop-in website support widget with a **FastAPI real-time streaming backend (SSE)**, **Supabase `pgvector` HNSW semantic retrieval**, and **exact token cost & latency telemetry**.
 
